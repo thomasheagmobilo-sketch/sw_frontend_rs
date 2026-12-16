@@ -123,7 +123,15 @@ fn panic(info: &PanicInfo) -> ! {
         tformat!(200, "Panic without location info")
     };
 
-    let _ = write_panic_msg(msg.unwrap().as_bytes());
+    // Kein unwrap im Panic-Handler: ein zu langer Dateipfad würde sonst erneut paniken.
+    match msg {
+        Ok(m) => {
+            let _ = write_panic_msg(m.as_bytes());
+        }
+        Err(_) => {
+            let _ = write_panic_msg(b"Panic (message too long)");
+        }
+    }
 
     loop {}
 }
