@@ -68,8 +68,8 @@ fn update_available_private(fs: &mut FileSys) -> Option<()> {
             .ok()?;
 
         // SAFETY: FLASH wird sonst nirgends im Crate benutzt (grep); die Aufrufer
-        // copy_update_from_sdcard/flash_erase/flash_write laufen nur im Idle-Task (idle_loop.rs),
-        // also nicht nebenläufig.
+        // copy_update_from_sdcard/flash_erase/flash_write laufen in `init` bzw. im Idle-Task
+        // (idle_loop.rs), nicht nebenläufig zueinander (nicht gegen alle Tasks geprüft).
         let dp = unsafe { stm32h7xx_hal::pac::Peripherals::steal() };
         let (_, opt_flash) = dp.FLASH.split();
         let mut flash = opt_flash?;
@@ -110,8 +110,8 @@ pub fn install_and_restart() {
 
 pub fn flash_erase(image_size: u32) -> Option<()> {
     // SAFETY: FLASH wird sonst nirgends im Crate benutzt (grep); die Aufrufer
-    // copy_update_from_sdcard/flash_erase/flash_write laufen nur im Idle-Task (idle_loop.rs), also
-    // nicht nebenläufig.
+    // copy_update_from_sdcard/flash_erase/flash_write laufen in `init` bzw. im Idle-Task
+    // (idle_loop.rs), nicht nebenläufig zueinander (nicht gegen alle Tasks geprüft).
     let dp = unsafe { stm32h7xx_hal::pac::Peripherals::steal() };
     let (_, opt_flash) = dp.FLASH.split();
     let mut flash = opt_flash?;
@@ -122,8 +122,8 @@ pub fn flash_erase(image_size: u32) -> Option<()> {
 
 pub fn flash_write(offset: u32, bytes: &[u8]) -> Option<()> {
     // SAFETY: FLASH wird sonst nirgends im Crate benutzt (grep); die Aufrufer
-    // copy_update_from_sdcard/flash_erase/flash_write laufen nur im Idle-Task (idle_loop.rs), also
-    // nicht nebenläufig.
+    // copy_update_from_sdcard/flash_erase/flash_write laufen in `init` bzw. im Idle-Task
+    // (idle_loop.rs), nicht nebenläufig zueinander (nicht gegen alle Tasks geprüft).
     let dp = unsafe { stm32h7xx_hal::pac::Peripherals::steal() };
     let (_, opt_flash) = dp.FLASH.split();
     let mut flash = opt_flash?;
@@ -136,7 +136,7 @@ const STORAGE: usize = 0x0810_0000;
 
 fn meta_data() -> &'static MetaDataV1 {
     // SAFETY: STORAGE liegt im Flash, 8-Byte-ausgerichtet; MetaDataV1 besteht nur aus
-    // Ganzzahlen/u8-Arrays (jedes Bitmuster gültig), Flash ist nur lesbar und lebt 'static.
+    // Ganzzahlen/u8-Arrays (jedes Bitmuster gültig), der Bereich wird nur durch flash_erase/flash_write verändert (nicht gleichzeitig mit dem Lesen) und lebt 'static.
     unsafe { &*core::ptr::with_exposed_provenance::<MetaDataV1>(STORAGE) }
 }
 

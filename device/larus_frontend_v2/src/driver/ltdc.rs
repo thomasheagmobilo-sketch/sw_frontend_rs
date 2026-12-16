@@ -220,10 +220,11 @@ impl Ltdc {
     }
 
     pub fn set_frame_buffer(&mut self, frame_bauffer: *const u8) {
-        // SAFETY: LTDC-Zeiger der PAC ist gültig; LTDC wird nur von diesem Treiber (Init/Layer-
-        // Konfiguration) benutzt. Registerwerte stammen aus dem Referenzprojekt (siehe Kommentar),
-        // Wertebereiche der bits()-Aufrufe nicht einzeln geprüft. frame_buffer-Zeiger muss auf den
-        // statischen Framebuffer zeigen (Aufrufer, nicht hier geprüft).
+        // SAFETY: LTDC-Zeiger der PAC ist gültig; LTDC wird nur von diesem Treiber benutzt.
+        // Zur Laufzeit (nach der Init) schreibt dies die Layer-Startadresse CFBAR und löst per
+        // SRCR.VBR die Übernahme in der nächsten Austastlücke aus; ob sie schon erfolgt ist,
+        // wird nicht abgewartet. Der Zeiger muss auf einen statischen Framebuffer zeigen
+        // (Aufrufer, hier nicht geprüft); Wertebereiche der bits()-Aufrufe nicht einzeln geprüft.
         unsafe {
             let ltdc = &(*pac::LTDC::ptr());
             ltdc.layer1

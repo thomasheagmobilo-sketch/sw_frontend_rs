@@ -21,9 +21,10 @@ pub struct FrameBuffer {
     ltdc: Ltdc,
 }
 
-// SAFETY: Die Zeiger verweisen auf zwei statische Puffer, die ausschließlich über diese eine
-// `FrameBuffer`-Instanz erreichbar sind; sie darf daher in einen anderen Kontext wandern
-// (entspricht dem bisherigen `&'static mut`, das ebenfalls `Send` war).
+// SAFETY: Die Zeiger verweisen auf zwei statische Puffer. Die Puffer sind `pub static mut` und
+// `new`/`swap_buffers` sind sichere Funktionen: Einmaligkeit ist nur durch die Nutzung
+// (`display.rs`, eine Instanz) gegeben, NICHT vom Typsystem erzwungen. Entspricht dem bisherigen
+// `&'static mut`, das ebenfalls `Send` war.
 unsafe impl Send for FrameBuffer {}
 
 impl FrameBuffer {
@@ -57,7 +58,9 @@ impl FrameBuffer {
         self.ltdc.set_frame_buffer(self.background as *const u8);
 
         // SAFETY: Der Zeiger stammt von einem der beiden statischen Puffer. Hier wird die einzige
-        // Referenz auf den Vordergrundpuffer erzeugt; die LTDC liest nur den Hintergrundpuffer.
+        // Referenz auf den Vordergrundpuffer erzeugt. UNGEPRÜFT: `set_frame_buffer` übernimmt die
+        // neue Adresse über SRCR.VBR erst in der Austastlücke und niemand wartet darauf; bis dahin
+        // kann die LTDC noch den soeben herausgegebenen Puffer lesen (Bildtakt 50/100 ms).
         unsafe { &mut *self.foreground }
     }
 }
