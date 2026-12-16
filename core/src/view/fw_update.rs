@@ -37,7 +37,7 @@ impl SwUpdate {
             }
             _ => tformat!(100, "Not used"),
         }
-        .unwrap();
+        .unwrap_or_default();
 
         dialog_box.draw(
             display,

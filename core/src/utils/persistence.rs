@@ -479,27 +479,31 @@ where
     fn next(&mut self) -> Option<Self::Item> {
         if self.user_profile_sent {
             while self.cur_id < self.end_id {
-                let cur_byte = self
-                    .persistence
-                    .read_bitfield_byte(self.cur_id.into())
-                    .unwrap();
+                // EEPROM-/I2C-Lesefehler: dieses Element überspringen statt abzustürzen
+                let Ok(cur_byte) = self.persistence.read_bitfield_byte(self.cur_id.into()) else {
+                    self.cur_id += 1;
+                    continue;
+                };
                 let cur_bit = 0x01 << (self.cur_id % 8);
                 let id_exists = (cur_bit & cur_byte) != 0;
 
                 if id_exists {
-                    let r = self
-                        .persistence
-                        .read_item_unchecked(self.cur_id.into())
-                        .unwrap();
+                    let r = self.persistence.read_item_unchecked(self.cur_id.into());
                     self.cur_id += 1;
-                    return Some(r);
+                    if let Ok(r) = r {
+                        return Some(r);
+                    }
                 } else {
                     self.cur_id += 1;
                 }
             }
             None
         } else {
-            let value = self.persistence.eeprom.read_byte(ADR_USER_PROFILE).unwrap();
+            let value = self
+                .persistence
+                .eeprom
+                .read_byte(ADR_USER_PROFILE)
+                .unwrap_or(0);
             let value = num::clamp(value, 0, 3);
             let item = PersistenceItem::from_u8(PersistenceId::UserProfile, value);
             self.user_profile_sent = true;

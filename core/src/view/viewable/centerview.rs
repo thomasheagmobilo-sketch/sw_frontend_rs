@@ -219,10 +219,13 @@ where
         pcoord.rotate(delta);
     }
 
-    Triangle::new(center, p1.unwrap(), p_first.unwrap())
+    let (Some(p1), Some(p_first)) = (p1, p_first) else {
+        return Ok(());
+    };
+    Triangle::new(center, p1, p_first)
         .into_styled(PrimitiveStyle::with_fill(fc_first))
         .draw(display)?;
-    Line::new(p1.unwrap(), p_first.unwrap())
+    Line::new(p1, p_first)
         .into_styled(PrimitiveStyle::with_stroke(cm.palette().vario.scale, 1))
         .draw(display)?;
 

@@ -154,7 +154,8 @@ impl<
                     if set_obj_ids.contains(&can_device.object_id) {
                         can_device.set_is_first(false);
                     } else {
-                        set_obj_ids.insert(can_device.object_id()).unwrap();
+                        // Bei voller Menge (>128 Objekt-IDs) wird nur nicht mehr gemerkt, kein Absturz.
+                        let _ = set_obj_ids.insert(can_device.object_id());
                         can_device.set_is_first(true);
                     }
                 }
@@ -278,8 +279,7 @@ impl<
     }
 
     pub fn norm_tick(&mut self, _ticks: u64) -> Option<u64> {
-        while self.c_tx_frames.len() > 0 {
-            let frame = self.c_tx_frames.dequeue().unwrap();
+        while let Some(frame) = self.c_tx_frames.dequeue() {
             let can_frame = match frame {
                 Frame::Legacy(can_frame) => can_frame,
                 Frame::Generic(generic_frame) => {

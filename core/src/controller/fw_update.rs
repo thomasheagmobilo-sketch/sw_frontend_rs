@@ -55,11 +55,13 @@ impl CoreController {
         while let Some(action) = self.fw_update_control.rdevice.next_action() {
             match action {
                 ReceivingAction::SendPayload(payload) => {
-                    let frame = Frame::generic(
-                        CanFrame::from_slice(0, payload.as_slice().unwrap()),
-                        GenericId::BinaryTransferRD as u16,
-                    );
-                    let _ = self.p_tx_frames.enqueue(frame);
+                    if let Ok(data) = payload.as_slice() {
+                        let frame = Frame::generic(
+                            CanFrame::from_slice(0, data),
+                            GenericId::BinaryTransferRD as u16,
+                        );
+                        let _ = self.p_tx_frames.enqueue(frame);
+                    }
                 }
                 ReceivingAction::EraseFlash { image_size } => {
                     cm.fw_update.image_size = image_size;

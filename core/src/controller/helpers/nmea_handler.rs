@@ -132,8 +132,7 @@ impl CoreController {
     }
 
     pub fn nmea_next(&mut self, cm: &mut CoreModel) -> Option<&[u8]> {
-        if !self.nmea_buffer.pers_id.is_empty() {
-            let id = self.nmea_buffer.pers_id.pop_front().unwrap();
+        if let Some(id) = self.nmea_buffer.pers_id.pop_front() {
             return self.nmea_plars(cm, id);
         }
         let roll_pitch_available = cm.sensor.roll_pitch_available();

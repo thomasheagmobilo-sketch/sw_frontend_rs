@@ -403,10 +403,9 @@ pub fn persist_set(
         }
         // The sensorbox needs fraction of water ballast to be able to generate the NMEA sentence
         if id == PersistenceId::WaterBallast {
-            let frame = cm
-                .can_frame_sys_config(CanConfigId::WaterBallastFraction)
-                .unwrap();
-            let _ = cc.p_tx_frames.enqueue(frame);
+            if let Some(frame) = cm.can_frame_sys_config(CanConfigId::WaterBallastFraction) {
+                let _ = cc.p_tx_frames.enqueue(frame);
+            }
         }
     }
 
