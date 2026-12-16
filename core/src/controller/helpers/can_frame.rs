@@ -277,7 +277,22 @@ impl CanFrame {
 
 #[cfg(test)]
 mod tests {
+    use super::Reader;
     use crate::CanFrame;
+
+    #[test]
+    fn reader_kurze_daten_kein_absturz() {
+        // Zu kurze CAN-Daten dürfen nur None liefern (früher: usize-Unterlauf, Slice-Panic).
+        for len in 0..8usize {
+            let data = [1u8, 2, 3, 4, 5, 6, 7, 8];
+            let short = &data[..len];
+            assert_eq!(Reader::new(short).pop_u32().is_some(), len >= 4);
+            assert_eq!(Reader::new(short).pop_i32().is_some(), len >= 4);
+            assert_eq!(Reader::new(short).pop_u16().is_some(), len >= 2);
+            assert_eq!(Reader::new(short).pop_i16().is_some(), len >= 2);
+            assert_eq!(Reader::new(short).pop_f32().is_some(), len >= 4);
+        }
+    }
 
     #[test]
     fn is_heartbeat() {
@@ -341,7 +356,7 @@ impl<'a> Reader<'a> {
     #[inline]
     #[allow(unused)]
     pub fn pop_u32(&mut self) -> Option<u32> {
-        if self.pos <= self.data.len() - 4 {
+        if self.pos + 4 <= self.data.len() {
             let idx = self.pos;
             self.pos += 4;
             Some(LE::read_u32(&self.data[idx..self.pos]))
@@ -353,7 +368,7 @@ impl<'a> Reader<'a> {
     #[inline]
     #[allow(unused)]
     pub fn pop_u16(&mut self) -> Option<u16> {
-        if self.pos <= self.data.len() - 2 {
+        if self.pos + 2 <= self.data.len() {
             let idx = self.pos;
             self.pos += 2;
             Some(LE::read_u16(&self.data[idx..self.pos]))
@@ -377,7 +392,7 @@ impl<'a> Reader<'a> {
     #[inline]
     #[allow(unused)]
     pub fn pop_i32(&mut self) -> Option<i32> {
-        if self.pos <= self.data.len() - 4 {
+        if self.pos + 4 <= self.data.len() {
             let idx = self.pos;
             self.pos += 4;
             Some(LE::read_i32(&self.data[idx..self.pos]))
@@ -389,7 +404,7 @@ impl<'a> Reader<'a> {
     #[inline]
     #[allow(unused)]
     pub fn pop_i16(&mut self) -> Option<i16> {
-        if self.pos <= self.data.len() - 2 {
+        if self.pos + 2 <= self.data.len() {
             let idx = self.pos;
             self.pos += 2;
             Some(LE::read_i16(&self.data[idx..self.pos]))
@@ -413,7 +428,7 @@ impl<'a> Reader<'a> {
     #[inline]
     #[allow(unused)]
     pub fn pop_f32(&mut self) -> Option<f32> {
-        if self.pos <= self.data.len() - 4 {
+        if self.pos + 4 <= self.data.len() {
             let idx = self.pos;
             self.pos += 4;
             let value = LE::read_f32(&self.data[idx..self.pos]);
@@ -430,7 +445,7 @@ impl<'a> Reader<'a> {
     #[inline]
     #[allow(unused)]
     pub fn pop_f64(&mut self) -> Option<f64> {
-        if self.pos <= self.data.len() - 8 {
+        if self.pos + 8 <= self.data.len() {
             let idx = self.pos;
             self.pos += 8;
             let value = LE::read_f64(&self.data[idx..self.pos]);
