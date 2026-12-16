@@ -60,9 +60,10 @@ impl FrameBuffer {
         // Note on safety: The frame buffer is used as a display and as a buffer for the DMA
         // transfer. This is ok, as these processes run one after the other and there are no
         // conflicts.
-        // SAFETY: `new` läuft einmalig beim Start. `addr_of_mut!` erzeugt den Zeiger mit
-        // Schreibrechten (kein transmute von *const auf &mut). Aliasing ist gewollt: Display
-        // (CPU) und DMA greifen nacheinander auf denselben Puffer zu.
+        // SAFETY: UNGEPRÜFT. `new` läuft einmalig beim Start; `addr_of_mut!` liefert Schreibrechte
+        // (kein transmute von *const auf &mut). Display (CPU) und DMA benutzen denselben Puffer:
+        // `flush()` startet den DMA und kehrt sofort zurück, die Teile 2 und 3 laufen per
+        // Interrupt weiter; nichts verhindert technisch, dass die nächste View-Task schon zeichnet.
         let buf: &'static mut [u16; AVAIL_PIXELS] = unsafe { &mut *addr_of_mut!(FRAME_BUFFER) };
 
         let dma_state = DmaState::State1;

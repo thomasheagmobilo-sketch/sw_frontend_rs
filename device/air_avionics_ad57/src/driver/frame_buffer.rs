@@ -62,10 +62,11 @@ impl FrameBuffer {
     ) -> (Display, Self) {
         #[link_section = ".ccmram.BUFFERS"]
         static mut FRAME_BUFFER: [u8; AVAIL_PIXELS] = [0; AVAIL_PIXELS];
-        // SAFETY: Einmalige Initialisierung. `addr_of_mut!` liefert Schreibrechte (kein transmute
-        // von *const auf &mut). ACHTUNG Aliasing: `buf` und `buf2` zeigen auf denselben Puffer
-        // (Display zeichnet, FrameBuffer liest für die Übertragung); das ist vom Design gewollt, nach
-        // den Rust-Regeln aber nur durch strikt abwechselnde Nutzung zu rechtfertigen.
+        // SAFETY: UNGEPRÜFT / bekanntes Problem. `addr_of_mut!` liefert Schreibrechte (kein transmute
+        // von *const auf &mut). `buf` (FrameBuffer, DMA-Interrupt liest zeilenweise) und `buf2`
+        // (Display, die View-Task schreibt) sind zwei gleichzeitig lebende `&mut` auf denselben
+        // Puffer. Nach den Rust-Regeln ist das undefiniertes Verhalten, auch bei abwechselnder
+        // Nutzung; es war schon vor dieser Änderung so. Sauber wäre `*mut u8`/UnsafeCell.
         let buf: &'static mut [u8; AVAIL_PIXELS] = unsafe { &mut *addr_of_mut!(FRAME_BUFFER) };
         // SAFETY: wie oben.
         let buf2: &'static mut [u8; AVAIL_PIXELS] = unsafe { &mut *addr_of_mut!(FRAME_BUFFER) };

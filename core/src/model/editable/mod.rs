@@ -341,38 +341,56 @@ impl Editable {
     }
 
     pub fn content_as_str(&self, content: Content, cm: &CoreModel) -> TString<20> {
+        // Passt ein Text nicht in den Puffer, kann Convert mitten in einem Zeichen abbrechen
+        // (as_str wäre dann ungültiges UTF-8): lieber "-" anzeigen.
         let mut conv = Convert::<20>::new(b' ');
         let params = self.params(cm);
 
         match params {
             Params::Cmd(_params) => {
                 if let Content::Command(msg) = content {
-                    conv.write_str(msg.as_str()).ok();
+                    if conv.write_str(msg.as_str()).is_err() {
+                        return TString::<20>::from_str("-");
+                    }
                 }
             }
             Params::Date(params) => {
                 if params.is_active {
                     if let Content::Date(Some(date)) = content {
                         let date_string = date.as_string();
-                        conv.write_str(date_string.as_str()).ok();
+                        if conv.write_str(date_string.as_str()).is_err() {
+                            return TString::<20>::from_str("-");
+                        }
                     } else {
-                        conv.write_str("-").ok();
+                        if conv.write_str("-").is_err() {
+                            return TString::<20>::from_str("-");
+                        }
                     }
                 } else {
-                    conv.write_str("-").ok();
+                    if conv.write_str("-").is_err() {
+                        return TString::<20>::from_str("-");
+                    }
                 }
             }
             Params::Enum(_params) => {
                 if let Content::Enum(val) = content {
-                    conv.write_str(val.as_str()).ok();
+                    if conv.write_str(val.as_str()).is_err() {
+                        return TString::<20>::from_str("-");
+                    }
                 }
             }
             Params::F32(params) => {
                 if let Content::F32(opt_val) = content {
-                    conv.write_str(params.unit).ok();
-                    conv.write_u8(b' ').ok();
+                    if conv.write_str(params.unit).is_err() {
+                        return TString::<20>::from_str("-");
+                    }
+                    if conv.write_u8(b' ').is_err() {
+                        return TString::<20>::from_str("-");
+                    }
                     if let Some(val) = opt_val {
-                        conv.f32(val, params.dec_places as usize).ok();
+                        if conv.f32(val, params.dec_places as usize).is_err() {
+                            return TString::<20>::from_str("-");
+                        }
                     }
                 }
             }
@@ -383,7 +401,9 @@ impl Editable {
             }
             Params::String(_params) => {
                 if let Content::String(val) = content {
-                    conv.write_str(val.as_str()).ok();
+                    if conv.write_str(val.as_str()).is_err() {
+                        return TString::<20>::from_str("-");
+                    }
                 }
             }
         }
