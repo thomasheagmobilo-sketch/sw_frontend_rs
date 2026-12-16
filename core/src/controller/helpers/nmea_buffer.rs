@@ -125,8 +125,10 @@ impl RxBuffer {
             // datagram isn't complete
             return Err(CoreError::ParseError);
         }
-        if HEX_TAB[(cs & 0x0f) as usize] != self.buf[idx + 1]
-            && HEX_TAB[(cs >> 4) as usize] != self.buf[idx]
+        // beide Prüfsummenziffern müssen empfangen sein und stimmen
+        if idx + 1 >= self.idx
+            || HEX_TAB[(cs & 0x0f) as usize] != self.buf[idx + 1]
+            || HEX_TAB[(cs >> 4) as usize] != self.buf[idx]
         {
             // checksum is not correct
             return Err(CoreError::ParseError);
@@ -184,5 +186,84 @@ impl uWrite for TxBuffer {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(rx: &mut RxBuffer, s: &[u8]) -> bool {
+        let mut done = false;
+        for b in s {
+            done |= rx.recv_u8(*b);
+        }
+        done
+    }
+
+    #[test]
+    fn checksum_korrekt_wird_akzeptiert() {
+        let mut rx = RxBuffer::new();
+        // XOR von "GPGGA" = 0x56 ... Prüfsumme hier selbst berechnet
+        let body = b"PLARS,L,MC,1.5";
+        let cs = body.iter().fold(0_u8, |a, b| a ^ b);
+        let mut msg = heapless::Vec::<u8, 82>::new();
+        msg.push(b'$').unwrap();
+        msg.extend_from_slice(body).unwrap();
+        msg.push(b'*').unwrap();
+        msg.push(HEX_TAB[(cs >> 4) as usize]).unwrap();
+        msg.push(HEX_TAB[(cs & 0x0f) as usize]).unwrap();
+        msg.extend_from_slice(b"\r\n").unwrap();
+        assert!(feed(&mut rx, &msg));
+        assert!(rx.check().is_ok());
+    }
+
+    #[test]
+    fn checksum_mit_einer_falschen_ziffer_wird_abgelehnt() {
+        let body = b"PLARS,L,MC,1.5";
+        let cs = body.iter().fold(0_u8, |a, b| a ^ b);
+        // nur die zweite (niederwertige) Ziffer verfälschen
+        let bad_low = HEX_TAB[((cs & 0x0f) as usize + 1) % 16];
+        let mut msg = heapless::Vec::<u8, 82>::new();
+        msg.push(b'$').unwrap();
+        msg.extend_from_slice(body).unwrap();
+        msg.push(b'*').unwrap();
+        msg.push(HEX_TAB[(cs >> 4) as usize]).unwrap();
+        msg.push(bad_low).unwrap();
+        msg.extend_from_slice(b"\r\n").unwrap();
+        let mut rx = RxBuffer::new();
+        assert!(feed(&mut rx, &msg));
+        assert!(
+            rx.check().is_err(),
+            "falsche Prüfsumme darf nicht akzeptiert werden"
+        );
+    }
+
+    /// Zufallsbytes (deterministischer Generator) dürfen den Empfangspuffer nie zum Absturz bringen.
+    #[test]
+    fn zufallsdaten_paniken_nicht() {
+        let mut seed: u32 = 0x1234_5678;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        let mut rx = RxBuffer::new();
+        let runden = if cfg!(miri) { 2_000 } else { 2_000_000 };
+        for _ in 0..runden {
+            let r = next();
+            // häufig '$', '*', ',', '\r' einstreuen, damit Zustände durchlaufen werden
+            let b = match r % 8 {
+                0 => b'$',
+                1 => b'*',
+                2 => b',',
+                3 => b'\r',
+                _ => (r >> 8) as u8,
+            };
+            if rx.recv_u8(b) && rx.check().is_ok() {
+                while rx.next_chunk().is_ok() {}
+            }
+        }
     }
 }
