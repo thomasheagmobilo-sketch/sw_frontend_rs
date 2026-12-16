@@ -347,32 +347,32 @@ impl Editable {
         match params {
             Params::Cmd(_params) => {
                 if let Content::Command(msg) = content {
-                    conv.write_str(msg.as_str()).unwrap();
+                    conv.write_str(msg.as_str()).ok();
                 }
             }
             Params::Date(params) => {
                 if params.is_active {
                     if let Content::Date(Some(date)) = content {
                         let date_string = date.as_string();
-                        conv.write_str(date_string.as_str()).unwrap();
+                        conv.write_str(date_string.as_str()).ok();
                     } else {
-                        conv.write_str("-").unwrap();
+                        conv.write_str("-").ok();
                     }
                 } else {
-                    conv.write_str("-").unwrap();
+                    conv.write_str("-").ok();
                 }
             }
             Params::Enum(_params) => {
                 if let Content::Enum(val) = content {
-                    conv.write_str(val.as_str()).unwrap();
+                    conv.write_str(val.as_str()).ok();
                 }
             }
             Params::F32(params) => {
                 if let Content::F32(opt_val) = content {
-                    conv.write_str(params.unit).unwrap();
-                    conv.write_u8(b' ').unwrap();
+                    conv.write_str(params.unit).ok();
+                    conv.write_u8(b' ').ok();
                     if let Some(val) = opt_val {
-                        conv.f32(val, params.dec_places as usize).unwrap();
+                        conv.f32(val, params.dec_places as usize).ok();
                     }
                 }
             }
@@ -383,7 +383,7 @@ impl Editable {
             }
             Params::String(_params) => {
                 if let Content::String(val) = content {
-                    conv.write_str(val.as_str()).unwrap();
+                    conv.write_str(val.as_str()).ok();
                 }
             }
         }

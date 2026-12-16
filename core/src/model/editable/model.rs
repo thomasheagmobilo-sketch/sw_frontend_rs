@@ -209,7 +209,7 @@ impl EditableFuncs for CenterViewCircling {
     fn content_as_str(convert: &mut Convert<20>, idx: i32) {
         convert
             .write_str(CenterView::from_sorted(idx as usize, CenterType::Circling).name())
-            .unwrap()
+            .ok();
     }
 
     fn params(_cm: &CoreModel) -> Params {
@@ -249,7 +249,7 @@ impl EditableFuncs for CenterViewStraight {
     fn content_as_str(convert: &mut Convert<20>, idx: i32) {
         convert
             .write_str(CenterView::from_sorted(idx as usize, CenterType::Straight).name())
-            .unwrap()
+            .ok();
     }
 
     fn params(_cm: &CoreModel) -> Params {
@@ -321,7 +321,7 @@ impl EditableFuncs for Glider {
     fn content_as_str(convert: &mut Convert<20>, idx: i32) {
         let raw_idx = polar_store::to_raw_idx(idx as usize);
         let name = polar_store::from_raw_idx(raw_idx).name;
-        convert.write_str(name).unwrap()
+        convert.write_str(name).ok();
     }
 
     fn params(_cm: &CoreModel) -> Params {
@@ -393,7 +393,7 @@ impl EditableFuncs for Info1Vario {
     fn content_as_str(convert: &mut Convert<20>, idx: i32) {
         convert
             .write_str(LineView::from_sorted(idx as usize, Placement::Top).name())
-            .unwrap()
+            .ok();
     }
 
     fn params(_cm: &CoreModel) -> Params {
@@ -429,7 +429,7 @@ impl EditableFuncs for Info1Stf {
     fn content_as_str(convert: &mut Convert<20>, idx: i32) {
         convert
             .write_str(LineView::from_sorted(idx as usize, Placement::Top).name())
-            .unwrap()
+            .ok();
     }
 
     fn params(_cm: &CoreModel) -> Params {
@@ -465,7 +465,7 @@ impl EditableFuncs for Info2Vario {
     fn content_as_str(convert: &mut Convert<20>, idx: i32) {
         convert
             .write_str(LineView::from_sorted(idx as usize, Placement::Bottom).name())
-            .unwrap()
+            .ok();
     }
 
     fn params(_cm: &CoreModel) -> Params {
@@ -501,7 +501,7 @@ impl EditableFuncs for Info2Stf {
     fn content_as_str(convert: &mut Convert<20>, idx: i32) {
         convert
             .write_str(LineView::from_sorted(idx as usize, Placement::Bottom).name())
-            .unwrap()
+            .ok();
     }
 
     fn params(_cm: &CoreModel) -> Params {
@@ -535,9 +535,7 @@ impl EditableFuncs for Info3Vario {
     }
 
     fn content_as_str(convert: &mut Convert<20>, idx: i32) {
-        convert
-            .write_str(Info3View::from(idx as u8).name())
-            .unwrap()
+        convert.write_str(Info3View::from(idx as u8).name()).ok();
     }
 
     fn params(_cm: &CoreModel) -> Params {
@@ -570,9 +568,7 @@ impl EditableFuncs for Info3Stf {
     }
 
     fn content_as_str(convert: &mut Convert<20>, idx: i32) {
-        convert
-            .write_str(Info3View::from(idx as u8).name())
-            .unwrap()
+        convert.write_str(Info3View::from(idx as u8).name()).ok();
     }
 
     fn params(_cm: &CoreModel) -> Params {

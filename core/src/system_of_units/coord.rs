@@ -86,10 +86,10 @@ impl uDisplayFormatted for Latitude {
             };
             let mins = degs.fract() * 60.0;
             let mut conv = Convert::<15>::new(b'0');
-            conv.write_u8(sign).unwrap();
-            conv.write_u8(b',').unwrap();
-            conv.f64_pad(mins, 8, 5).unwrap();
-            conv.u32(degs as u32).unwrap();
+            conv.write_u8(sign).ok();
+            conv.write_u8(b',').ok();
+            conv.f64_pad(mins, 8, 5).ok();
+            conv.u32(degs as u32).ok();
             fmt.write_str(conv.as_str())
         } else {
             fmt.write_str("FormatError")
@@ -121,10 +121,10 @@ impl uDisplayFormatted for Longitude {
             };
             let mins = degs.fract() * 60.0;
             let mut conv = Convert::<15>::new(b'0');
-            conv.write_u8(sign).unwrap();
-            conv.write_u8(b',').unwrap();
-            conv.f64_pad(mins, 8, 5).unwrap();
-            conv.u32(degs as u32).unwrap();
+            conv.write_u8(sign).ok();
+            conv.write_u8(b',').ok();
+            conv.f64_pad(mins, 8, 5).ok();
+            conv.u32(degs as u32).ok();
             fmt.write_str(conv.as_str())
         } else {
             fmt.write_str("FormatError")

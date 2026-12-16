@@ -87,7 +87,7 @@ impl DateTime {
         let bytes = self.to_bytes();
         let mut r = String::<20>::new();
         for c in bytes {
-            r.push(c as char).unwrap();
+            r.push(c as char).ok();
         }
         r
     }
@@ -124,9 +124,10 @@ impl uDisplayFormatted for &Date {
     {
         if cmd == 'n' {
             let mut conv = Convert::<6>::new(b'0');
-            conv.u32_pad(self.year as u32 - 2000, 2).unwrap();
-            conv.u32_pad(self.month as u32, 2).unwrap();
-            conv.u32_pad(self.day as u32, 2).unwrap();
+            conv.u32_pad((self.year as u32).saturating_sub(2000), 2)
+                .ok();
+            conv.u32_pad(self.month as u32, 2).ok();
+            conv.u32_pad(self.day as u32, 2).ok();
             fmt.write_str(conv.as_str())
         } else {
             fmt.write_str("FormatError")
@@ -149,13 +150,32 @@ impl uDisplayFormatted for &Time {
     {
         if cmd == 'n' {
             let mut conv = Convert::<9>::new(b'0');
-            conv.write_str(".00").unwrap();
-            conv.u32_pad(self.sec as u32, 2).unwrap();
-            conv.u32_pad(self.min as u32, 2).unwrap();
-            conv.u32_pad(self.hour as u32, 2).unwrap();
+            conv.write_str(".00").ok();
+            conv.u32_pad(self.sec as u32, 2).ok();
+            conv.u32_pad(self.min as u32, 2).ok();
+            conv.u32_pad(self.hour as u32, 2).ok();
             fmt.write_str(conv.as_str())
         } else {
             fmt.write_str("FormatError")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn datum_vor_2000_stuerzt_nicht_ab() {
+        // Ungültiges GPS-Datum (Jahr < 2000) darf die Formatierung nicht zum Absturz bringen.
+        for year in [0u16, 1999, 2000, 2099, 65535] {
+            let d = Date {
+                year,
+                month: 12,
+                day: 31,
+            };
+            let s = crate::tformat!(20, "{:n}", &d);
+            assert!(s.is_ok());
         }
     }
 }
