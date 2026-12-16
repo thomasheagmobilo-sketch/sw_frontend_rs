@@ -1,0 +1,52 @@
+name: rust-qualitaet
+on:
+  push:
+    branches: [rust-qualitaet]
+  workflow_dispatch:
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: larus-breeze/sw_tools
+          path: sw_tools
+      # master verweist auf einen absoluten Pfad der Entwicklerin/des Entwicklers
+      - name: Pfad der can-update-Abhaengigkeit reparieren
+        run: sed -i "s#/media/winni/1p4/Werkstatt/fliegen/larus/sw_tools#$GITHUB_WORKSPACE/sw_tools#" core/Cargo.toml
+      - run: rustup toolchain install nightly --component clippy,rustfmt,miri,rust-src --target thumbv7em-none-eabihf --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: core }
+      - run: cd core && cargo +nightly fmt --check
+      - run: cd core && cargo +nightly clippy --lib -- -D warnings
+      - run: cd core && cargo +nightly test --lib
+      - run: cd core && cargo +nightly check --lib --target thumbv7em-none-eabihf
+      - name: Miri
+        run: cd core && MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --lib
+      - name: Strenge Lints (Bericht, kein Abbruch)
+        run: cd core && cargo +nightly clippy --lib -- -W clippy::undocumented_unsafe_blocks -W clippy::unwrap_used -W clippy::indexing_slicing -W clippy::panic 2>&1 | tee ../lint_core.txt | tail -5
+      - uses: actions/upload-artifact@v4
+        with: { name: lint_core, path: lint_core.txt }
+  geraet:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        crate: [larus_frontend_v1, larus_frontend_v2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: larus-breeze/sw_tools
+          path: sw_tools
+      - run: sed -i "s#/media/winni/1p4/Werkstatt/fliegen/larus/sw_tools#$GITHUB_WORKSPACE/sw_tools#" core/Cargo.toml
+      - run: rustup toolchain install nightly --component clippy --target thumbv7em-none-eabihf --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "device/${{ matrix.crate }}" }
+      - run: cd device/${{ matrix.crate }} && cargo +nightly build --release --target thumbv7em-none-eabihf
+      - name: Strenge Lints (Bericht)
+        run: cd device/${{ matrix.crate }} && cargo +nightly clippy --release --target thumbv7em-none-eabihf -- -W clippy::undocumented_unsafe_blocks -W clippy::unwrap_used -W clippy::indexing_slicing -W static_mut_refs 2>&1 | tee ../../lint_${{ matrix.crate }}.txt | tail -5
+      - uses: actions/upload-artifact@v4
+        with: { name: "lint_${{ matrix.crate }}", path: "lint_${{ matrix.crate }}.txt" }
