@@ -102,8 +102,6 @@ impl<T> Lock<T> {
     }
 }
 
-// Thread-safety marker: Sync is safe now because `LockGuard` and the
-// Acquire/Release ordering guarantee strict exclusivity across execution contexts.
 // SAFETY: Der Zugriff auf `value` ist durch `borrowed` (Acquire/Release) exklusiv.
 // Das Innere wandert dabei zwischen Ausführungskontexten (Hauptschleife/Interrupt),
 // daher muss `T: Send` gelten.

@@ -108,6 +108,19 @@ fn write_panic_msg(msg: &[u8]) -> Result<(), CoreError> {
     })
 }
 
+/// Kürzt einen langen Quellpfad von vorn, damit Datei und Zeile in die Meldung passen.
+fn short_path(p: &str) -> &str {
+    const MAX: usize = 120;
+    if p.len() <= MAX {
+        return p;
+    }
+    let mut i = p.len() - MAX;
+    while !p.is_char_boundary(i) {
+        i += 1;
+    }
+    &p[i..]
+}
+
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     cortex_m::interrupt::disable(); // Please not interrupts any more, we will reset device anyway
@@ -116,14 +129,14 @@ fn panic(info: &PanicInfo) -> ! {
         tformat!(
             200,
             "Panic in '{}' line {}",
-            location.file(),
+            short_path(location.file()),
             location.line()
         )
     } else {
         tformat!(200, "Panic without location info")
     };
 
-    // Kein unwrap im Panic-Handler: ein zu langer Dateipfad würde sonst erneut paniken.
+    // Kein unwrap im Panic-Handler: eine zu lange Meldung würde sonst erneut paniken.
     match msg {
         Ok(m) => {
             let _ = write_panic_msg(m.as_bytes());
