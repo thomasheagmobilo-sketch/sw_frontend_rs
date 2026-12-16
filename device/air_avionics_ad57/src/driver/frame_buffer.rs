@@ -3,7 +3,7 @@ use crate::driver::r61580::{
     PORTRAIT_ORIGIN_X, PORTRAIT_ORIGIN_Y, R61580,
 };
 use crate::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
-use core::{convert::TryInto, mem::transmute, ptr::addr_of};
+use core::{convert::TryInto, ptr::addr_of_mut};
 use corelib::{Colors, CoreError, DrawImage, Rotation, RGB565_COLORS};
 use embedded_graphics::{
     draw_target::DrawTarget, geometry::OriginDimensions, prelude::*, primitives::Rectangle, Pixel,
@@ -62,16 +62,17 @@ impl FrameBuffer {
     ) -> (Display, Self) {
         #[link_section = ".ccmram.BUFFERS"]
         static mut FRAME_BUFFER: [u8; AVAIL_PIXELS] = [0; AVAIL_PIXELS];
-        let buf = unsafe {
-            transmute::<*const [u8; AVAIL_PIXELS], &mut [u8; AVAIL_PIXELS]>(addr_of!(FRAME_BUFFER))
-        };
-        let buf2 = unsafe {
-            transmute::<*const [u8; AVAIL_PIXELS], &mut [u8; AVAIL_PIXELS]>(addr_of!(FRAME_BUFFER))
-        };
+        // SAFETY: Einmalige Initialisierung. `addr_of_mut!` liefert Schreibrechte (kein transmute
+        // von *const auf &mut). ACHTUNG Aliasing: `buf` und `buf2` zeigen auf denselben Puffer
+        // (Display zeichnet, FrameBuffer liest für die Übertragung); das ist vom Design gewollt, nach
+        // den Rust-Regeln aber nur durch strikt abwechselnde Nutzung zu rechtfertigen.
+        let buf: &'static mut [u8; AVAIL_PIXELS] = unsafe { &mut *addr_of_mut!(FRAME_BUFFER) };
+        // SAFETY: wie oben.
+        let buf2: &'static mut [u8; AVAIL_PIXELS] = unsafe { &mut *addr_of_mut!(FRAME_BUFFER) };
 
         static mut LINE_BUFFER: [u16; 227] = [0xaaaa; 227];
-        let line_buf =
-            unsafe { transmute::<*const [u16; 227], &mut [u16; 227]>(addr_of!(LINE_BUFFER)) };
+        // SAFETY: Einzige Referenz auf LINE_BUFFER; der DMA liest ihn nur über die Adresse.
+        let line_buf: &'static mut [u16; 227] = unsafe { &mut *addr_of_mut!(LINE_BUFFER) };
 
         let timing = Timing::default()
             .data(3)
@@ -80,12 +81,15 @@ impl FrameBuffer {
             .address_hold(1)
             .access_mode(AccessMode::ModeB);
 
+        // SAFETY: Initialisierung vor jeder Nutzung des FSMC; die Peripherie wird nur hier aktiviert.
         unsafe {
             // Enable the FSMC/FMC peripheral
             FSMC::enable_unchecked();
             FSMC::reset_unchecked();
         }
 
+        // SAFETY: `DMA2::ptr()` ist die feste Registerbasis; der Stream 0 wird hier einmalig vor dem
+        // Start konfiguriert, die Quelladresse zeigt auf den statischen LINE_BUFFER.
         unsafe {
             let dma2 = &*DMA2::ptr();
             let src = &raw const LINE_BUFFER as u32;
@@ -133,6 +137,8 @@ impl FrameBuffer {
     pub fn on_interrupt(&mut self) {
         match &mut self.lcd {
             DisplayDriver::R61580(lcd) => {
+                // SAFETY: Registerzugriff auf DMA2 Stream 0 aus dem DMA-Interrupt; sonst greift kein
+                // anderer Kontext auf diesen Stream zu.
                 unsafe {
                     let dma2 = &*DMA2::ptr();
                     dma2.st[0].cr.modify(|_, w| w.en().clear_bit()); // disable stream0
@@ -148,6 +154,7 @@ impl FrameBuffer {
                     lcd.set_pos(PORTRAIT_ORIGIN_X, PORTRAIT_ORIGIN_Y + self.line_y);
                     self.line_y += 1;
 
+                    // SAFETY: wie oben; der Stream ist vor dem Neustart gestoppt.
                     unsafe {
                         let dma2 = &*DMA2::ptr();
                         dma2.st[0].ndtr.write(|w| w.bits(227)); // count DMA moves

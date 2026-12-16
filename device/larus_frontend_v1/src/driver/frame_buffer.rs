@@ -5,7 +5,7 @@ use crate::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
 ///
 /// Both components access the same buffer memory. Decoupling is achieved by calling the copy
 /// routine after the image has been built up.
-use core::{mem::transmute, ptr::addr_of};
+use core::ptr::{addr_of, addr_of_mut};
 use corelib::{Colors, CoreError, DrawImage, Rotation};
 use embedded_graphics::{draw_target::DrawTarget, prelude::*, primitives::Rectangle};
 use stm32h7xx_hal::{
@@ -60,11 +60,10 @@ impl FrameBuffer {
         // Note on safety: The frame buffer is used as a display and as a buffer for the DMA
         // transfer. This is ok, as these processes run one after the other and there are no
         // conflicts.
-        let buf = unsafe {
-            transmute::<*const [u16; AVAIL_PIXELS], &'static mut [u16; AVAIL_PIXELS]>(addr_of!(
-                FRAME_BUFFER
-            ))
-        };
+        // SAFETY: `new` läuft einmalig beim Start. `addr_of_mut!` erzeugt den Zeiger mit
+        // Schreibrechten (kein transmute von *const auf &mut). Aliasing ist gewollt: Display
+        // (CPU) und DMA greifen nacheinander auf denselben Puffer zu.
+        let buf: &'static mut [u16; AVAIL_PIXELS] = unsafe { &mut *addr_of_mut!(FRAME_BUFFER) };
 
         let dma_state = DmaState::State1;
         let dma_transfer = Self::create_transfer(stream0, dma_state);
@@ -139,7 +138,12 @@ impl FrameBuffer {
                 DmaState::State3 => addr_of!(FRAME_BUFFER[51_200]),
             }
         };
+        // SAFETY: `src_ptr` liegt im FRAME_BUFFER und lässt 25 600 u16 bis zum Pufferende (je Teil
+        // 25 600 von 76 800 Pixeln). Der Teil wird vom DMA gelesen; währenddessen schreibt die CPU
+        // laut Ablauf nicht in diesen Abschnitt (UNGEPRÜFT: keine technische Absicherung).
         let src: &'static mut [u16; 25600] = unsafe { &mut *(src_ptr as *mut [u16; 25600]) };
+        // SAFETY: FMC_DATA ist die feste Datenadresse des LCD im FMC-Bereich (0xc002_0000); der DMA
+        // schreibt dort mit festem Ziel-Inkrement, die Referenz wird nur an den DMA übergeben.
         let dst: &'static mut [u16; 25600] = unsafe { &mut *(FMC_DATA as *mut [u16; 25600]) };
         Transfer::init_master(stream0, MemoryToMemory::new(), dst, Some(src), config)
     }
