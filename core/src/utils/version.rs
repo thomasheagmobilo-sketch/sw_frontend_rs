@@ -65,7 +65,7 @@ impl SwVersion {
             self.version[2],
             self.version[3]
         )
-        .unwrap()
+        .unwrap_or_default()
     }
 }
 

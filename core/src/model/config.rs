@@ -158,7 +158,7 @@ impl UnitHorizontalSpeed {
 
     pub fn value_str(&self, speed: Speed) -> String<3> {
         let s = clamp(self.as_f32(speed), -99.0, 999.0);
-        tformat!(3, "{:.0}", s).unwrap()
+        tformat!(3, "{:.0}", s).unwrap_or_default()
     }
 }
 
@@ -220,15 +220,15 @@ impl UnitVerticalSpeed {
         match self {
             UnitVerticalSpeed::Mps => {
                 let s = clamp(speed.to_m_s(), -99.0, 99.0);
-                tformat!(5, "{:.1}", s).unwrap()
+                tformat!(5, "{:.1}", s).unwrap_or_default()
             }
             UnitVerticalSpeed::Fpm => {
                 let s = clamp(speed.to_ft_min(), -9999.0, 9999.0);
-                tformat!(5, "{:.0}", s).unwrap()
+                tformat!(5, "{:.0}", s).unwrap_or_default()
             }
             UnitVerticalSpeed::Knots => {
                 let s = clamp(speed.to_kt(), -99.0, 99.0);
-                tformat!(5, "{:.1}", s).unwrap()
+                tformat!(5, "{:.1}", s).unwrap_or_default()
             }
         }
     }
@@ -288,7 +288,7 @@ impl UnitHeight {
             UnitHeight::Feet => height.to_ft(),
         };
         let h = clamp(h, -9999.0, 99999.0);
-        tformat!(5, "{:.0}", h).unwrap()
+        tformat!(5, "{:.0}", h).unwrap_or_default()
     }
 }
 

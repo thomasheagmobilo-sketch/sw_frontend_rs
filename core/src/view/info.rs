@@ -30,7 +30,8 @@ impl InfoView {
     {
         match self.type_of_info {
             TypeOfInfo::WaterBallast => {
-                let value = tformat!(20, "{:.0} kg", cm.glider_data.water_ballast.to_kg()).unwrap();
+                let value = tformat!(20, "{:.0} kg", cm.glider_data.water_ballast.to_kg())
+                    .unwrap_or_default();
                 draw_info(display, cm, "Water Ballast", value.as_str(), None)?;
             }
             TypeOfInfo::GearAlarm => {

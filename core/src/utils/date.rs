@@ -45,7 +45,7 @@ impl Date {
         let day = self.day;
         match tformat!(10, "{:04}-{:02}-{:02}", year, month, day) {
             Ok(s) => s,
-            Err(_) => tformat!(10, "Date Error").unwrap(),
+            Err(_) => tformat!(10, "Date Error").unwrap_or_default(),
         }
     }
 

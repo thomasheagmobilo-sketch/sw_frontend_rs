@@ -287,9 +287,9 @@ where
         drift_angle += 360.0 // t: 5 h 355 => - 350 correct +10
     }
     let s = if drift_angle > 0.0 {
-        tformat!(12, "+{:.0}°", drift_angle).unwrap()
+        tformat!(12, "+{:.0}°", drift_angle).unwrap_or_default()
     } else {
-        tformat!(12, "{:.0}°", drift_angle).unwrap()
+        tformat!(12, "{:.0}°", drift_angle).unwrap_or_default()
     };
 
     let img1 = Some(Image::new(cm.device_const.images.drift_angle));
@@ -314,7 +314,7 @@ where
         // Patch to avoid -0.01 => "FL0-0"
         altitude = 0.0
     }
-    let fl = tformat!(10, "{:03.0}", altitude).unwrap();
+    let fl = tformat!(10, "{:03.0}", altitude).unwrap_or_default();
 
     let img1 = Some(Image::new(cm.device_const.images.flight_level));
     let img2 = None;
@@ -376,7 +376,7 @@ where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
     let heading = cm.sensor.euler_yaw.to_degrees();
-    let s = tformat!(8, "{:.0}°", heading).unwrap();
+    let s = tformat!(8, "{:.0}°", heading).unwrap_or_default();
 
     draw_centered_line(
         display,
@@ -394,7 +394,7 @@ where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
     let tc = cm.sensor.gps_track.to_degrees();
-    let s = tformat!(8, "{:.0}°", tc).unwrap();
+    let s = tformat!(8, "{:.0}°", tc).unwrap_or_default();
 
     let img1 = Some(Image::new(cm.device_const.images.true_course));
     let img2 = None;
@@ -445,7 +445,7 @@ where
     let ws_str = cm.config.unit_horizontal_speed.value_str(wind_speed);
     let wind_x = pos.x - unit_img.width() as i32 / 2;
     let wind_y = pos.y - (total_height as i32) / 2;
-    let s = tformat!(25, "{:.0}° {}", wind_deg, ws_str.as_str()).unwrap();
+    let s = tformat!(25, "{:.0}° {}", wind_deg, ws_str.as_str()).unwrap_or_default();
     let result = cm.device_const.big_font.render_aligned(
         s.as_str(),
         Point::new(wind_x, wind_y),
@@ -467,7 +467,7 @@ where
     let avg_wind_spped = cm.sensor.average_wind.speed();
     let avg_str = cm.config.unit_horizontal_speed.value_str(avg_wind_spped);
     let avg_wind_angle = cm.sensor.average_wind.angle().to_degrees();
-    let avg_txt = tformat!(25, "{:.0}° {}", avg_wind_angle, avg_str.as_str()).unwrap();
+    let avg_txt = tformat!(25, "{:.0}° {}", avg_wind_angle, avg_str.as_str()).unwrap_or_default();
     let avg_color = cm.palette().vario.wind_diff;
 
     let avg_y = pos.y + (total_height as i32) / 2;
@@ -502,7 +502,7 @@ where
     let wind_str = cm.config.unit_horizontal_speed.value_str(wind_speed);
     let wind_x = pos.x - unit_img.width() as i32 / 2;
     let wind_y = pos.y - (total_height as i32) / 2;
-    let s = tformat!(25, "{:.0}° {}", wind_deg, wind_str.as_str()).unwrap();
+    let s = tformat!(25, "{:.0}° {}", wind_deg, wind_str.as_str()).unwrap_or_default();
     let result = cm.device_const.big_font.render_aligned(
         s.as_str(),
         Point::new(wind_x, wind_y),
@@ -695,7 +695,7 @@ where
     }
 
     let roll_deg = cm.sensor.euler_roll.to_degrees();
-    let s = tformat!(8, "{:.0}°", roll_deg.abs()).unwrap();
+    let s = tformat!(8, "{:.0}°", roll_deg.abs()).unwrap_or_default();
     let img_bytes = if roll_deg < 0.0 {
         cm.device_const.images.roll_left
     } else {
@@ -726,7 +726,7 @@ fn draw_slip_angle<D>(display: &mut D, cm: &CoreModel, pos: Point) -> Result<(),
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let s = tformat!(8, "{:.0}°", cm.sensor.slip_angle.to_degrees()).unwrap();
+    let s = tformat!(8, "{:.0}°", cm.sensor.slip_angle.to_degrees()).unwrap_or_default();
     draw_centered_line(
         display,
         pos,
@@ -743,7 +743,7 @@ where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
     let s = if cm.sensor.roll_pitch_available() {
-        tformat!(8, "{:.0}°", cm.sensor.euler_pitch.to_degrees()).unwrap()
+        tformat!(8, "{:.0}°", cm.sensor.euler_pitch.to_degrees()).unwrap_or_default()
     } else {
         heapless::String::<8>::try_from("--").unwrap()
     };
@@ -763,7 +763,7 @@ where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
     let g = cm.sensor.g_force.to_m_s2() / 9.81;
-    let s = tformat!(10, "{:.2}", g).unwrap();
+    let s = tformat!(10, "{:.2}", g).unwrap_or_default();
     draw_centered_line(
         display,
         pos,
@@ -825,7 +825,7 @@ where
 {
     let voltage = cm.device.supply_voltage;
     let s = if voltage > 0.1 {
-        tformat!(6, "{:.1}", voltage).unwrap()
+        tformat!(6, "{:.1}", voltage).unwrap_or_default()
     } else {
         heapless::String::<6>::try_from("---").unwrap()
     };

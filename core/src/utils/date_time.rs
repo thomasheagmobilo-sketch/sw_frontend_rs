@@ -93,7 +93,7 @@ impl DateTime {
     }
 
     pub fn to_time_string(&self) -> String<5> {
-        tformat!(5, "{:02}:{:02}", self.time.hour, self.time.min).unwrap()
+        tformat!(5, "{:02}:{:02}", self.time.hour, self.time.min).unwrap_or_default()
     }
 
     pub fn date(&self) -> &Date {
