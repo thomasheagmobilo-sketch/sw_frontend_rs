@@ -251,9 +251,8 @@ impl DrawTarget for Display {
                 let mut row_start_idx =
                     (area.top_left.y as u32) * DISPLAY_WIDTH + area.top_left.x as u32;
                 for _ in 0..area.size.height {
-                    for idx in row_start_idx..(row_start_idx + area.size.width) {
-                        self.buf[idx as usize] = color.into_storage();
-                    }
+                    let start = row_start_idx as usize;
+                    self.buf[start..start + area.size.width as usize].fill(color.into_storage());
                     row_start_idx += DISPLAY_WIDTH;
                 }
             }
@@ -290,9 +289,7 @@ impl DrawImage for Display {
                 }
             }
             _ => {
-                for dx in 0..len {
-                    self.buf[idx + dx] = color.into_storage();
-                }
+                self.buf[idx..idx + len].fill(color.into_storage());
             }
         }
     }
