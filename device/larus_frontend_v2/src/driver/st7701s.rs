@@ -185,6 +185,9 @@ impl St7701s {
         //
         // the details are taken from
         // https://github.com/larus-breeze/sw_frontend/tree/hw_frontend_stm32h743_hal_lqfp100_rgb18_st7701
+        // SAFETY: SPI1-Zeiger der PAC ist gültig; SPI1 wird nur während der Display-Initialisierung
+        // durch diesen Treiber benutzt. Registerwerte laut Referenzprojekt (siehe Kommentar), nicht
+        // einzeln gegen das Handbuch geprüft.
         unsafe {
             let spi1 = &(*pac::SPI1::ptr());
             spi1.cr1.write(|w| w.bits(0x0000_1000));
@@ -198,6 +201,9 @@ impl St7701s {
                 cs.set_low();
 
                 // unsafe is unavoidable and ok during initialization of the hardware
+                // SAFETY: SPI1-Zeiger der PAC ist gültig; SPI1 wird nur während der Display-
+                // Initialisierung durch diesen Treiber benutzt. Registerwerte laut Referenzprojekt
+                // (siehe Kommentar), nicht einzeln gegen das Handbuch geprüft.
                 unsafe {
                     let spi1 = &(*pac::SPI1::ptr());
 

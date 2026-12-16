@@ -74,6 +74,10 @@ impl CoreController {
                     // unsafe is ok: can_rec_device ist statically alocated
                     cm.fw_update.uploaded = offset + length as u32;
                     cm.fw_update.state = DeviceEvent::UploadInProgress;
+                    // SAFETY: UNGEPRÜFT – die Verlängerung auf 'static ist nicht belegt (der Puffer
+                    // liegt im rdevice von CoreController, nicht in einer static); gültig bleibt
+                    // der Verweis nur, solange das Protokoll bis flash_completed() kein neues Paket
+                    // in den Puffer schreibt.
                     let data: &'static [u8] = unsafe {
                         core::mem::transmute(self.fw_update_control.rdevice.block_data())
                     };

@@ -40,6 +40,9 @@ impl<const CAP: usize> TString<CAP> {
         let mut v = Vec::<u8, CAP>::new();
         v.extend_from_slice(&self.content[0..self.length]).unwrap();
         // self.content is proven utf8, so unsafe is ok
+        // SAFETY: UNGEPRÜFT – content stammt aus from_str (gültiges UTF-8) bzw. from_string;
+        // Schreibzugriffe über andere Wege auf content/length (Kürzung mitten im Zeichen) sind
+        // nicht ausgeschlossen.
         unsafe { String::from_utf8_unchecked(v) }
     }
 
@@ -50,6 +53,9 @@ impl<const CAP: usize> TString<CAP> {
 
     pub fn as_str(&self) -> &str {
         // self.content is proven utf8, so unsafe is ok
+        // SAFETY: UNGEPRÜFT – content stammt aus from_str (gültiges UTF-8) bzw. from_string;
+        // Schreibzugriffe über andere Wege auf content/length (Kürzung mitten im Zeichen) sind
+        // nicht ausgeschlossen.
         unsafe { core::str::from_utf8_unchecked(&self.content[0..self.length]) }
     }
 }

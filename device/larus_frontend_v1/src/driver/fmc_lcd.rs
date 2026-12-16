@@ -142,6 +142,9 @@ impl LcdInterface {
         const BTR1: usize = 0x52004004;
         const BWTR1: usize = 0x52004104;
 
+        // SAFETY: BCR1/BTR1/BWTR1 sind feste FMC-Registeradressen (aligned u32, volatil);
+        // Konfiguration nur einmalig in new() nach Enable/Reset des FMC, Werte laut STM-Cube-
+        // Beispiel (siehe Kommentar), nicht gegen das Handbuch geprüft.
         unsafe {
             core::ptr::write_volatile(BCR1 as *mut u32, 0x01001091); // config BCR1
             core::ptr::write_volatile(BTR1 as *mut u32, 0xfff02f1); // config BTR1
@@ -153,21 +156,33 @@ impl LcdInterface {
     }
 
     fn send_command_u8(&mut self, command: u8) {
+        // SAFETY: 0xC000_0000/0xC002_0000 sind laut Code das FMC-Bank-1-Fenster des Displays
+        // (Kommando/Daten); wird erst nach der FMC-Konfiguration in new() benutzt, volatiler
+        // Zugriff passender Breite. Adresszuordnung nicht gegen das Handbuch geprüft.
         unsafe {
             core::ptr::write_volatile(0xc000_0000 as *mut u8, command);
         }
     }
     fn send_command_u16(&mut self, command: u16) {
+        // SAFETY: 0xC000_0000/0xC002_0000 sind laut Code das FMC-Bank-1-Fenster des Displays
+        // (Kommando/Daten); wird erst nach der FMC-Konfiguration in new() benutzt, volatiler
+        // Zugriff passender Breite. Adresszuordnung nicht gegen das Handbuch geprüft.
         unsafe {
             core::ptr::write_volatile(0xc000_0000 as *mut u16, command);
         }
     }
     fn send_data_u8(&mut self, data: u8) {
+        // SAFETY: 0xC000_0000/0xC002_0000 sind laut Code das FMC-Bank-1-Fenster des Displays
+        // (Kommando/Daten); wird erst nach der FMC-Konfiguration in new() benutzt, volatiler
+        // Zugriff passender Breite. Adresszuordnung nicht gegen das Handbuch geprüft.
         unsafe {
             core::ptr::write_volatile(0xc002_0000 as *mut u8, data);
         }
     }
     fn send_data_u16(&mut self, data: u16) {
+        // SAFETY: 0xC000_0000/0xC002_0000 sind laut Code das FMC-Bank-1-Fenster des Displays
+        // (Kommando/Daten); wird erst nach der FMC-Konfiguration in new() benutzt, volatiler
+        // Zugriff passender Breite. Adresszuordnung nicht gegen das Handbuch geprüft.
         unsafe {
             core::ptr::write_volatile(0xc002_0000 as *mut u16, data);
         }

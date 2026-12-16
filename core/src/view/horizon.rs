@@ -62,6 +62,8 @@ impl Horizon {
                 let x = (m2_roll * (y as i32 - start_y) as f32) as i32;
                 let len = clamp(x, 0, sizes.display.width as i32) as usize;
                 // We know, that we are within the display limits, so unsafe is ok
+                // SAFETY: len ist auf 0..=Breite begrenzt und y < Höhe, Startindex y*Breite; die
+                // Zeile bleibt innerhalb des Displaypuffers.
                 unsafe {
                     display.draw_line_unchecked(
                         y * sizes.display.width as usize,
@@ -88,6 +90,8 @@ impl Horizon {
                 ) as usize;
                 let p_idx = y * sizes.display.width as usize + x as usize;
                 // We know, that we are within the display limits, so unsafe is ok
+                // SAFETY: x ist auf 0..=Breite begrenzt und len = Breite - x, y < Höhe; die Zeile
+                // bleibt innerhalb des Displaypuffers.
                 unsafe {
                     display.draw_line_unchecked(p_idx, len, cm.palette().horizon.earth);
                 }

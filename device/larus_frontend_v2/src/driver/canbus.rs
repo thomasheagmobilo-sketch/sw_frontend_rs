@@ -50,6 +50,8 @@ pub fn init_can<const MAX_TX: usize>(
     can.select_interrupt_line_1(Interrupts::TX_COMPLETE);
 
     // Unsafe during init of peripheral is ok
+    // SAFETY: 0x4000_A0E0 ist laut Kommentar das Register FDCAN_TXBTIE (Handbuch nicht eingesehen);
+    // aligned u32, volatiler Schreibzugriff nur einmalig während der Init.
     unsafe {
         // FDCAN_TXBTIE Tx buffer transmission interrupt enable register
         core::ptr::write_volatile(0x4000a0e0 as *mut u32, 0xffff_ffff);

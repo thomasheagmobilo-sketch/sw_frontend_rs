@@ -38,10 +38,16 @@ fn update_available_private(fs: &mut FileSys) -> Option<SwVersion> {
     let mut buffer = [0_u8; SIZE_METADATA_V1];
     for name in files {
         let mut fname = String::<12>::new();
-        let base = unsafe { str::from_utf8_unchecked(name.base_name()) };
+        // Dateinamen der SD-Karte sind nicht zwingend gültiges UTF-8: solche Einträge überspringen.
+        let Ok(base) = str::from_utf8(name.base_name()) else {
+            continue;
+        };
         let _ = fname.push_str(base);
         let _ = fname.push('.');
-        let ext = unsafe { str::from_utf8_unchecked(name.extension()) };
+        // Dateinamen der SD-Karte sind nicht zwingend gültiges UTF-8: solche Einträge überspringen.
+        let Ok(ext) = str::from_utf8(name.extension()) else {
+            continue;
+        };
         let _ = fname.push_str(ext);
 
         let file = fs
@@ -62,6 +68,8 @@ fn update_available_private(fs: &mut FileSys) -> Option<SwVersion> {
             .open_file_in_dir(root_dir, image_name.as_str(), Mode::ReadOnly)
             .ok()?;
 
+        // SAFETY: FLASH wird sonst nirgends im Crate benutzt (grep) und update_available() läuft
+        // nur aus dem Idle-Task; Peripherals::steal ist hier also exklusiv für FLASH.
         let dp = unsafe { stm32f4xx_hal::pac::Peripherals::steal() };
         let mut flash = LockedFlash::new(dp.FLASH);
         let mut unlocked_flash = flash.unlocked();
@@ -88,6 +96,8 @@ fn update_available_private(fs: &mut FileSys) -> Option<SwVersion> {
 
         // Check crc
         let meta_data = meta_data();
+        // SAFETY: Bereich STORAGE..STORAGE+512 KiB liegt innerhalb des Flash laut memory.x, 4-Byte-
+        // ausgerichtet, nur lesend, jedes Bitmuster ist gültiges u32.
         let upper_flash_u32 = unsafe { &*core::ptr::with_exposed_provenance::<[u32; 0x2_0000]>(STORAGE) };
         let new_app_start_idx = meta_data.new_app as usize - STORAGE;
         let new_app_end_idx = new_app_start_idx + meta_data.new_app_len as usize;
@@ -114,6 +124,9 @@ fn update_available_private(fs: &mut FileSys) -> Option<SwVersion> {
 pub fn install_and_restart() {
     let meta_data = meta_data();
     // Magic number verified, CRC checked – so that’s confirmed and all right
+    // SAFETY: UNGEPRÜFT – Magic-Nummer und CRC werden vorher in upper_flash_has_fw_image geprüft,
+    // die Adresse copy_func selbst wird weder gegen den Flash-Bereich noch auf das Thumb-Bit
+    // geprüft.
     let func = unsafe { core::mem::transmute::<u32, fn()>(meta_data.copy_func) };
     func();
 
@@ -125,5 +138,7 @@ const STORAGE: usize = 0x0808_0000;
 const BEGIN_FLASH: usize = 0x0800_0000;
 
 fn meta_data() -> &'static MetaDataV1 {
+    // SAFETY: STORAGE liegt im Flash, 8-Byte-ausgerichtet; MetaDataV1 besteht nur aus
+    // Ganzzahlen/u8-Arrays (jedes Bitmuster gültig), Flash ist nur lesbar und lebt 'static.
     unsafe { &*core::ptr::with_exposed_provenance::<MetaDataV1>(STORAGE) }
 }

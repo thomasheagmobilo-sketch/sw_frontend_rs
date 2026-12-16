@@ -149,6 +149,8 @@ pub fn hw_init(
         c_rx_frames,
     );
 
+    // SAFETY: RCC-Zeiger der PAC ist gültig; nur ein einzelner Register-Schreibzugriff (DMA2-Takt
+    // einschalten) während der Init, bevor der Takt von DMA2 benutzt wird.
     let rcc_ = unsafe { &*pac::RCC::ptr() };
     rcc_.ahb1enr.modify(|_, w| w.dma2en().set_bit()); // enable ahb1 clock for dma2
     let dma2_streams = StreamsTuple::new(device.DMA2);
@@ -173,6 +175,10 @@ pub fn hw_init(
         let (display, frame_buffer) =
             FrameBuffer::new(device.FSMC, dma2_streams.0, lcd_pins, lcd_reset, &mut delay);
 
+        // SAFETY: set_priority/unmask des DMA2-Stream0-Interrupts während der Init; der Handler
+        // greift auf bereits erzeugte Ressourcen zu, der Interrupt wird erst nach Erzeugung des
+        // FrameBuffers freigegeben (Reihenfolge im Code), nicht gegen den RTIC-Prioritätsplan
+        // geprüft.
         unsafe {
             core.NVIC.set_priority(interrupt::DMA2_STREAM0, 3);
             NVIC::unmask(interrupt::DMA2_STREAM0);

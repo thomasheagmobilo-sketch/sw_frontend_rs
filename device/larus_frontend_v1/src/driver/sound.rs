@@ -51,6 +51,9 @@ pub struct Sound {
 
 impl Sound {
     pub fn new(dac: C1<DAC, Disabled>, tim: pac::TIM6, dma1_stream0: Stream0<DMA1>) -> Self {
+        // SAFETY: Peripherie-Zeiger (TIM6/DAC/DMA1/DMAMUX1) der PAC sind gültig und werden nur von
+        // Sound benutzt; Konfiguration einmalig in new() vor dem Start der DMA, SAMPLES ist
+        // statischer Puffer für den DMA. Registerwerte laut Kommentaren, nicht einzeln geprüft.
         unsafe {
             tim.cr2.write(|w| w.mms().bits(0b010)); // update event trigger output
             tim.arr.write(|w| w.arr().bits(11363)); // preload register
@@ -151,6 +154,8 @@ impl Sound {
 
     pub fn on_interrupt(&mut self) {
         // we have accept the dam interrupt request, so unsafe is necessary here
+        // SAFETY: DMA1-Zeiger der PAC ist gültig; lifcr ist Write-1-to-clear (nur Flag von Stream
+        // 0), im zugehörigen Interrupt-Handler, kein Read-Modify-Write.
         let dma1 = unsafe { &(*pac::DMA1::ptr()) };
         dma1.lifcr.write(|w| w.ctcif0().set_bit());
 
@@ -195,10 +200,16 @@ impl Sound {
 
         // unsafe ist ok her becaus the access ist synchronized to dma access
         if sound_on {
+            // SAFETY: UNGEPRÜFT – SAMPLES wird per Kopie überschrieben, während der zirkuläre DMA
+            // es liest; die im Kommentar behauptete Synchronisierung zum DMA ist nicht belegt
+            // (mögliches Datenrennen, nur Tonartefakt).
             unsafe {
                 SAMPLES = self.buffer;
             }
         } else {
+            // SAFETY: UNGEPRÜFT – SAMPLES wird per Kopie überschrieben, während der zirkuläre DMA
+            // es liest; die im Kommentar behauptete Synchronisierung zum DMA ist nicht belegt
+            // (mögliches Datenrennen, nur Tonartefakt).
             unsafe {
                 SAMPLES = SILENCE;
             }

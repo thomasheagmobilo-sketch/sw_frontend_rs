@@ -33,6 +33,10 @@ impl NmeaTxRx {
         // init usart with correct settings
         let _serial = usart1.serial((tx, rx), 38_400.bps(), prec, clocks).unwrap();
 
+        // SAFETY: Peripherie-Zeiger der PAC sind gültig; USART1 und die NMEA-DMA-Streams werden nur
+        // von diesem Treiber benutzt, Konfiguration einmalig in new() vor Freigabe der DMA.
+        // RX_BUFFER/TX_BUFFER sind statische Puffer im DMA-erreichbaren RAM; Registerwerte laut
+        // Kommentaren, nicht einzeln gegen das Handbuch geprüft.
         unsafe {
             // configure usart1
             let usart1 = &(*pac::USART1::ptr());
@@ -94,6 +98,9 @@ impl NmeaTx {
     /// Send NMEA data through serial interface
     pub fn send(&mut self, src: &[u8]) {
         if src.len() > 0 && self.is_ready {
+            // SAFETY: TX_BUFFER wird nur hier beschrieben und nur bei is_ready (DMA-Übertragung
+            // beendet, per ready() bestätigt), also kein gleichzeitiger DMA-Lesezugriff; DMA-Zeiger
+            // gültig. Längenüberlauf (src > Puffer) würde per Indexprüfung paniken, nicht UB.
             unsafe {
                 TX_BUFFER[..src.len()].copy_from_slice(src);
                 let dma1 = &(*pac::DMA1::ptr());
@@ -112,6 +119,9 @@ impl NmeaTx {
 
     /// Check if last transfer is complete always befor sending data
     pub fn ready(&mut self) -> bool {
+        // SAFETY: DMA-Zeiger der PAC ist gültig; lesen des Statusregisters und Schreiben des
+        // Write-1-to-clear-Registers betreffen nur den NMEA-Sende-Stream, kein Read-Modify-Write
+        // auf geteilte Bits.
         unsafe {
             let dma1 = &(*pac::DMA1::ptr());
             if dma1.lisr.read().tcif1().bit_is_set() {
@@ -132,6 +142,8 @@ pub struct NmeaRx {
 impl NmeaRx {
     /// After intterupt clear interrupt flag first
     pub fn on_interrupt(&mut self) {
+        // SAFETY: USART1-/DMA-Zeiger der PAC sind gültig; nur Löschen des Match-Flags (icr, write-
+        // only) und Lesen des DMA-Restzählers, aufgerufen aus dem zugehörigen Interrupt-Handler.
         self.head = unsafe {
             let usart1 = &(*pac::USART1::ptr());
             usart1.icr.write(|w| w.cmcf().set_bit()); // char match clear flag
@@ -152,10 +164,18 @@ impl NmeaRx {
             let start = self.tail;
             if self.head > self.tail {
                 self.tail = self.head;
+                // SAFETY: UNGEPRÜFT – RX_BUFFER wird gleichzeitig vom zirkulären DMA beschrieben;
+                // die Lesegrenzen head/tail liegen im Puffer, aber ein Überholen des Lesers durch
+                // den DMA-Schreibzeiger ist nicht ausgeschlossen (Datenrennen, nur
+                // Datenverfälschung möglich).
                 unsafe { Some(&RX_BUFFER[start..self.head]) }
             } else {
                 // head < tail
                 self.tail = 0;
+                // SAFETY: UNGEPRÜFT – RX_BUFFER wird gleichzeitig vom zirkulären DMA beschrieben;
+                // die Lesegrenzen head/tail liegen im Puffer, aber ein Überholen des Lesers durch
+                // den DMA-Schreibzeiger ist nicht ausgeschlossen (Datenrennen, nur
+                // Datenverfälschung möglich).
                 unsafe { Some(&RX_BUFFER[start..NMEA_BUF_SIZE]) }
             }
         }

@@ -81,6 +81,10 @@ pub trait DrawImage {
                 match img[idx] & 0b1100_0000 {
                     0b0000_0000 => {
                         // We know, that we are within the display limits, so unsafe is ok
+                        // SAFETY: UNGEPRÜFT – draw_img prüft nur Bildbreite == Displaybreite und
+                        // Höhe+offset.y; die Lauflängen im Bilddatenstrom und offset.x werden nicht
+                        // geprüft (Bilder werden zur Bauzeit erzeugt). Die Display-
+                        // Implementierungen indizieren geprüft, daher Panik statt UB.
                         unsafe {
                             self.draw_line_unchecked(img_idx as usize, n as usize, color);
                         }

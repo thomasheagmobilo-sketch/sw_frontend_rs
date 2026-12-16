@@ -18,6 +18,8 @@ impl Date {
 
     pub fn from_array_4u8(&mut self, data: [u8; 4]) {
         // unsafe is ok, because this is infallible
+        // SAFETY: Date ist #[repr(C, packed)] mit 4 Byte und Ausrichtung 1, jedes Bitmuster ist
+        // gültig.
         let date = unsafe { transmute::<[u8; 4], Self>(data) };
         *self = date;
     }
@@ -31,6 +33,8 @@ impl Date {
 
     pub fn as_array_4u8(&self) -> [u8; 4] {
         // unsafe is ok, because this is infallible
+        // SAFETY: Date ist #[repr(C, packed)] mit 4 Byte und Ausrichtung 1, jedes Bitmuster ist
+        // gültig.
         let r = unsafe { transmute::<&Self, &[u8; 4]>(self) };
         *r
     }

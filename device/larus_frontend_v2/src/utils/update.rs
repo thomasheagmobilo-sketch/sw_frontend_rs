@@ -40,10 +40,16 @@ fn update_available_private(fs: &mut FileSys) -> Option<()> {
     let mut buffer = [0_u8; SIZE_METADATA_V1];
     for name in files {
         let mut fname = String::<12>::new();
-        let base = unsafe { str::from_utf8_unchecked(name.base_name()) };
+        // Dateinamen der SD-Karte sind nicht zwingend gültiges UTF-8: solche Einträge überspringen.
+        let Ok(base) = str::from_utf8(name.base_name()) else {
+            continue;
+        };
         let _ = fname.push_str(base);
         let _ = fname.push('.');
-        let ext = unsafe { str::from_utf8_unchecked(name.extension()) };
+        // Dateinamen der SD-Karte sind nicht zwingend gültiges UTF-8: solche Einträge überspringen.
+        let Ok(ext) = str::from_utf8(name.extension()) else {
+            continue;
+        };
         let _ = fname.push_str(ext);
 
         let mut file = root_dir
@@ -61,6 +67,9 @@ fn update_available_private(fs: &mut FileSys) -> Option<()> {
             .open_file_in_dir(image_name.as_str(), Mode::ReadOnly)
             .ok()?;
 
+        // SAFETY: FLASH wird sonst nirgends im Crate benutzt (grep); die Aufrufer
+        // copy_update_from_sdcard/flash_erase/flash_write laufen nur im Idle-Task (idle_loop.rs),
+        // also nicht nebenläufig.
         let dp = unsafe { stm32h7xx_hal::pac::Peripherals::steal() };
         let (_, opt_flash) = dp.FLASH.split();
         let mut flash = opt_flash?;
@@ -89,6 +98,9 @@ fn update_available_private(fs: &mut FileSys) -> Option<()> {
 pub fn install_and_restart() {
     let meta_data = meta_data();
     // Magic number verified, CRC checked – so that’s confirmed and all right
+    // SAFETY: UNGEPRÜFT – Magic-Nummer und CRC werden vorher in upper_flash_has_fw_image geprüft,
+    // die Adresse copy_func selbst wird weder gegen den Flash-Bereich noch auf das Thumb-Bit
+    // geprüft.
     let func = unsafe { core::mem::transmute::<u32, fn()>(meta_data.copy_func) };
     func();
 
@@ -97,6 +109,9 @@ pub fn install_and_restart() {
 }
 
 pub fn flash_erase(image_size: u32) -> Option<()> {
+    // SAFETY: FLASH wird sonst nirgends im Crate benutzt (grep); die Aufrufer
+    // copy_update_from_sdcard/flash_erase/flash_write laufen nur im Idle-Task (idle_loop.rs), also
+    // nicht nebenläufig.
     let dp = unsafe { stm32h7xx_hal::pac::Peripherals::steal() };
     let (_, opt_flash) = dp.FLASH.split();
     let mut flash = opt_flash?;
@@ -106,6 +121,9 @@ pub fn flash_erase(image_size: u32) -> Option<()> {
 }
 
 pub fn flash_write(offset: u32, bytes: &[u8]) -> Option<()> {
+    // SAFETY: FLASH wird sonst nirgends im Crate benutzt (grep); die Aufrufer
+    // copy_update_from_sdcard/flash_erase/flash_write laufen nur im Idle-Task (idle_loop.rs), also
+    // nicht nebenläufig.
     let dp = unsafe { stm32h7xx_hal::pac::Peripherals::steal() };
     let (_, opt_flash) = dp.FLASH.split();
     let mut flash = opt_flash?;
@@ -117,11 +135,15 @@ pub fn flash_write(offset: u32, bytes: &[u8]) -> Option<()> {
 const STORAGE: usize = 0x0810_0000;
 
 fn meta_data() -> &'static MetaDataV1 {
+    // SAFETY: STORAGE liegt im Flash, 8-Byte-ausgerichtet; MetaDataV1 besteht nur aus
+    // Ganzzahlen/u8-Arrays (jedes Bitmuster gültig), Flash ist nur lesbar und lebt 'static.
     unsafe { &*core::ptr::with_exposed_provenance::<MetaDataV1>(STORAGE) }
 }
 
 pub fn upper_flash_crc(size: u32) -> u32 {
     let u32_len = (size.next_multiple_of(4)) / 4;
+    // SAFETY: Bereich STORAGE..STORAGE+512 KiB liegt innerhalb des Flash laut memory.x, 4-Byte-
+    // ausgerichtet, nur lesend, jedes Bitmuster ist gültiges u32.
     let upper_flash_u32 = unsafe { &*core::ptr::with_exposed_provenance::<[u32; 0x2_0000]>(STORAGE) };
     stm32_crc(&upper_flash_u32[..u32_len as usize])
 }
@@ -129,6 +151,8 @@ pub fn upper_flash_crc(size: u32) -> u32 {
 pub fn upper_flash_has_fw_image(sw_version: SwVersion, hw_version: HwVersion) -> Option<SwVersion> {
         // Check crc
         let meta_data = meta_data();
+        // SAFETY: Bereich STORAGE..STORAGE+512 KiB liegt innerhalb des Flash laut memory.x, 4-Byte-
+        // ausgerichtet, nur lesend, jedes Bitmuster ist gültiges u32.
         let upper_flash_u32 = unsafe { &*core::ptr::with_exposed_provenance::<[u32; 0x2_0000]>(STORAGE) };
         let new_app_start_idx = meta_data.new_app as usize - STORAGE;
         let new_app_end_idx = new_app_start_idx + meta_data.new_app_len as usize;

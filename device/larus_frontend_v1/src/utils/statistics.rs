@@ -33,6 +33,8 @@ impl Task {
     pub fn from_usize(u: usize) -> Self {
         if u <= Task::None as usize {
             // We checked the range, so transmute is ok
+            // SAFETY: Task ist #[repr(u8)] mit fortlaufenden Varianten ohne Lücken; Wert wurde oben
+            // auf den Bereich bis zur letzten Variante geprüft.
             unsafe { core::mem::transmute::<u8, Task>(u as u8) }
         } else {
             core::panic!()

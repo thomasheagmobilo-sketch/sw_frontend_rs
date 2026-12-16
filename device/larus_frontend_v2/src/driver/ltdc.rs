@@ -159,6 +159,9 @@ impl Ltdc {
         //
         // the details are taken from
         // https://github.com/larus-breeze/sw_frontend/tree/hw_frontend_stm32h743_hal_lqfp100_rgb18_st7701
+        // SAFETY: LTDC-Zeiger der PAC ist gültig; LTDC wird nur von diesem Treiber (Init/Layer-
+        // Konfiguration) benutzt. Registerwerte stammen aus dem Referenzprojekt (siehe Kommentar),
+        // Wertebereiche der bits()-Aufrufe nicht einzeln geprüft.
         unsafe {
             // configure ltdc peripheral
             let ltdc = &(*pac::LTDC::ptr());
@@ -184,6 +187,10 @@ impl Ltdc {
     }
 
     pub fn init_layer(&mut self, frame_bauffer: *const u8) {
+        // SAFETY: LTDC-Zeiger der PAC ist gültig; LTDC wird nur von diesem Treiber (Init/Layer-
+        // Konfiguration) benutzt. Registerwerte stammen aus dem Referenzprojekt (siehe Kommentar),
+        // Wertebereiche der bits()-Aufrufe nicht einzeln geprüft. frame_buffer-Zeiger muss auf den
+        // statischen Framebuffer zeigen (Aufrufer, nicht hier geprüft).
         unsafe {
             // write color lookup table
             let ltdc = &(*pac::LTDC::ptr());
@@ -213,6 +220,10 @@ impl Ltdc {
     }
 
     pub fn set_frame_buffer(&mut self, frame_bauffer: *const u8) {
+        // SAFETY: LTDC-Zeiger der PAC ist gültig; LTDC wird nur von diesem Treiber (Init/Layer-
+        // Konfiguration) benutzt. Registerwerte stammen aus dem Referenzprojekt (siehe Kommentar),
+        // Wertebereiche der bits()-Aufrufe nicht einzeln geprüft. frame_buffer-Zeiger muss auf den
+        // statischen Framebuffer zeigen (Aufrufer, nicht hier geprüft).
         unsafe {
             let ltdc = &(*pac::LTDC::ptr());
             ltdc.layer1

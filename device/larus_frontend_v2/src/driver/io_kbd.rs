@@ -132,9 +132,13 @@ impl Keyboard {
         tim_enc_1.smcr.write(|w| w.sms().bits(1)); // Encoder mode 1
         tim_enc_1
             .ccmr1_input()
+            // SAFETY: Wert 1 ist ein gültiger Wert des 2-Bit-Feldes CCxS (Eingang TI1/TI2, Encoder-
+            // Modus); Timer gehört exklusiv diesem Treiber.
             .write(|w| unsafe { w.cc1s().bits(1) }); // CC1 is input IC1 -> TI1
         tim_enc_1
             .ccmr1_input()
+            // SAFETY: Wert 1 ist ein gültiger Wert des 2-Bit-Feldes CCxS (Eingang TI1/TI2, Encoder-
+            // Modus); Timer gehört exklusiv diesem Treiber.
             .write(|w| unsafe { w.cc2s().bits(1) }); // CC2 is input IC2 -> TI2
         tim_enc_1
             .cr1
@@ -154,9 +158,13 @@ impl Keyboard {
         tim_enc_2.smcr.write(|w| w.sms().bits(1)); // Encoder mode 1
         tim_enc_2
             .ccmr1_input()
+            // SAFETY: Wert 1 ist ein gültiger Wert des 2-Bit-Feldes CCxS (Eingang TI1/TI2, Encoder-
+            // Modus); Timer gehört exklusiv diesem Treiber.
             .write(|w| unsafe { w.cc1s().bits(1) }); // CC1 is input IC1 -> TI1
         tim_enc_2
             .ccmr1_input()
+            // SAFETY: Wert 1 ist ein gültiger Wert des 2-Bit-Feldes CCxS (Eingang TI1/TI2, Encoder-
+            // Modus); Timer gehört exklusiv diesem Treiber.
             .write(|w| unsafe { w.cc2s().bits(1) }); // CC2 is input IC2 -> TI2
         tim_enc_2
             .cr1

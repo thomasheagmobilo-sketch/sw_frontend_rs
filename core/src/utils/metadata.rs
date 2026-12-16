@@ -38,6 +38,9 @@ impl Default for MetaDataV1 {
 impl MetaDataV1 {
     pub fn to_bytes(&self) -> &[u8; SIZE_METADATA_V1] {
         // unsafe is ok -> we need the binary stream of MetaDataV1 repr(C)
+        // SAFETY: UNGEPRÜFT – MetaDataV1 ist #[repr(C)] mit Größe SIZE_METADATA_V1, aber nach
+        // new_app_dest liegen 4 Padding-Bytes (u64-Ausrichtung); deren Lesen als u8 ist formal
+        // nicht initialisierter Speicher.
         unsafe { core::mem::transmute(self) }
     }
 }

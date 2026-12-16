@@ -1,6 +1,6 @@
 use super::Ltdc;
 use crate::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
-use core::{mem, mem::transmute, ptr::addr_of};
+use core::{mem, ptr::addr_of_mut};
 
 pub const AVAIL_PIXELS: usize = (DISPLAY_HEIGHT * DISPLAY_WIDTH) as usize;
 pub type TBuffer = &'static mut [u8; AVAIL_PIXELS];
@@ -14,23 +14,30 @@ pub static mut FRAME_BUFFER_2: [u8; AVAIL_PIXELS] = [0; AVAIL_PIXELS];
 /// Two static buffers are used. One to supply the LCD and one to build up the next image. This
 /// always takes place alternately.
 pub struct FrameBuffer {
-    foreground: TBuffer,
-    background: TBuffer,
+    // Rohzeiger statt zweier `&'static mut`: So halten wir selbst nie eine Referenz, die mit der
+    // an den Aufrufer herausgegebenen aliasiert.
+    foreground: *mut [u8; AVAIL_PIXELS],
+    background: *mut [u8; AVAIL_PIXELS],
     ltdc: Ltdc,
 }
 
+// SAFETY: Die Zeiger verweisen auf zwei statische Puffer, die ausschließlich über diese eine
+// `FrameBuffer`-Instanz erreichbar sind; sie darf daher in einen anderen Kontext wandern
+// (entspricht dem bisherigen `&'static mut`, das ebenfalls `Send` war).
+unsafe impl Send for FrameBuffer {}
+
 impl FrameBuffer {
     pub fn new(mut ltdc: Ltdc) -> Self {
-        let foreground =
-            unsafe { transmute::<*const [u8; AVAIL_PIXELS], TBuffer>(addr_of!(FRAME_BUFFER_1)) };
-        let background =
-            unsafe { transmute::<*const [u8; AVAIL_PIXELS], TBuffer>(addr_of!(FRAME_BUFFER_2)) };
-        for idx in 0..AVAIL_PIXELS {
-            foreground[idx] = 7; // Black
-            background[idx] = 7; // Black
+        let foreground = addr_of_mut!(FRAME_BUFFER_1);
+        let background = addr_of_mut!(FRAME_BUFFER_2);
+        // SAFETY: `new` läuft einmalig in der Initialisierung, bevor LTDC oder andere Kontexte die
+        // Puffer nutzen; es existiert keine weitere Referenz auf die beiden statischen Puffer.
+        unsafe {
+            (*foreground).fill(7); // Black
+            (*background).fill(7); // Black
         }
 
-        ltdc.init_layer(background.as_ptr());
+        ltdc.init_layer(background as *const u8);
         FrameBuffer {
             foreground,
             background,
@@ -40,12 +47,15 @@ impl FrameBuffer {
 
     /// Swap foreground and background and return the reference to the current foreground. At the
     /// same time, the LTDC is informed to use the buffer for background.
+    ///
+    /// Der Aufrufer darf die zuvor erhaltene Referenz nach dem Aufruf nicht mehr verwenden
+    /// (`display.rs` überschreibt sie unmittelbar).
     pub fn swap_buffers(&mut self) -> TBuffer {
         mem::swap(&mut self.foreground, &mut self.background);
-        self.ltdc.set_frame_buffer(self.background.as_ptr());
+        self.ltdc.set_frame_buffer(self.background as *const u8);
 
-        // The process ensures that the respective buffer is only used by one instance, so unsafe
-        // is ok here.
-        unsafe { transmute::<&mut [u8; AVAIL_PIXELS], TBuffer>(self.foreground) }
+        // SAFETY: Der Zeiger stammt von einem der beiden statischen Puffer. Hier wird die einzige
+        // Referenz auf den Vordergrundpuffer erzeugt; die LTDC liest nur den Hintergrundpuffer.
+        unsafe { &mut *self.foreground }
     }
 }

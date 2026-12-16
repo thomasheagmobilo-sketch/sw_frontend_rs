@@ -28,6 +28,10 @@ impl NmeaTxRx {
             .serial((tx, rx), Config::default().baudrate(38400.bps()), &clocks)
             .unwrap();
 
+        // SAFETY: Peripherie-Zeiger der PAC sind gültig; USART1 und die NMEA-DMA-Streams werden nur
+        // von diesem Treiber benutzt, Konfiguration einmalig in new() vor Freigabe der DMA.
+        // RX_BUFFER/TX_BUFFER sind statische Puffer im DMA-erreichbaren RAM; Registerwerte laut
+        // Kommentaren, nicht einzeln gegen das Handbuch geprüft.
         unsafe {
             let usart1 = &(*pac::USART1::ptr());
             usart1.cr1.modify(|_, w| w.ue().disabled());
@@ -80,6 +84,9 @@ impl NmeaTx {
     /// Send NMEA data through serial interface
     pub fn send(&mut self, src: &[u8]) {
         if src.len() > 0 && self.is_ready {
+            // SAFETY: TX_BUFFER wird nur hier beschrieben und nur bei is_ready (DMA-Übertragung
+            // beendet, per ready() bestätigt), also kein gleichzeitiger DMA-Lesezugriff; DMA-Zeiger
+            // gültig. Längenüberlauf (src > Puffer) würde per Indexprüfung paniken, nicht UB.
             unsafe {
                 TX_BUFFER[..src.len()].copy_from_slice(src);
 
@@ -97,6 +104,9 @@ impl NmeaTx {
 
     /// Check if last transfer is complete always before sending data
     pub fn ready(&mut self) -> bool {
+        // SAFETY: DMA-Zeiger der PAC ist gültig; lesen des Statusregisters und Schreiben des
+        // Write-1-to-clear-Registers betreffen nur den NMEA-Sende-Stream, kein Read-Modify-Write
+        // auf geteilte Bits.
         unsafe {
             let dma2 = &(*pac::DMA2::ptr());
             if dma2.hisr.read().tcif7().bit_is_set() {
@@ -121,6 +131,8 @@ impl NmeaRx {
     /// byte, so we use polling to get the data.
     pub fn read(&mut self) -> Option<&[u8]> {
         // Check dma for new data
+        // SAFETY: DMA2-Zeiger der PAC ist gültig; es wird nur der Restzähler (ndtr) des RX-Streams
+        // gelesen.
         let head = unsafe {
             let dma2 = &(*pac::DMA2::ptr());
             let cnt_down = dma2.st[5].ndtr.read().ndt().bits() as usize;
@@ -133,11 +145,19 @@ impl NmeaRx {
             let start = self.tail;
             if head > self.tail {
                 self.tail = head;
+                // SAFETY: UNGEPRÜFT – RX_BUFFER wird gleichzeitig vom zirkulären DMA beschrieben;
+                // die Lesegrenzen head/tail liegen im Puffer, aber ein Überholen des Lesers durch
+                // den DMA-Schreibzeiger ist nicht ausgeschlossen (Datenrennen, nur
+                // Datenverfälschung möglich).
                 unsafe { Some(&RX_BUFFER[start..head]) }
             } else {
                 // head < tail, ringbuffer wrap arround
                 // the calling routine should call once more to get the rest
                 self.tail = 0;
+                // SAFETY: UNGEPRÜFT – RX_BUFFER wird gleichzeitig vom zirkulären DMA beschrieben;
+                // die Lesegrenzen head/tail liegen im Puffer, aber ein Überholen des Lesers durch
+                // den DMA-Schreibzeiger ist nicht ausgeschlossen (Datenrennen, nur
+                // Datenverfälschung möglich).
                 unsafe { Some(&RX_BUFFER[start..NMEA_BUF_SIZE]) }
             }
         }
