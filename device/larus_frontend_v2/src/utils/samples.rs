@@ -22,6 +22,7 @@ pub const RECTANGULAR_WAVE: [f32; SAMPLES_COUNT] = [
 pub const SINE_WAVE: [f32; SAMPLES_COUNT] = [
     632.6, 1203.2, 1656.1, 1946.8, 2047.0, 1946.8, 1656.1, 1203.2, 632.6, 0.0, -632.6, -1203.2, -1656.1, -1946.8, -2047.0, -1946.8, -1656.1, -1203.2, -632.6, -0.0];
 
+#[allow(clippy::approx_constant)]
 #[allow(unused)]
 #[rustfmt::skip]
 pub const VOLUME_FACTORS: [f32; SAMPLES_COUNT] = [

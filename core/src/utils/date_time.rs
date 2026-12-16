@@ -64,7 +64,8 @@ impl DateTime {
     }
 
     fn insert(buf: &mut [u8], mut val: u16, mut idx: usize) {
-        while val > 0 {
+        // idx > 0: Jahr >= 10000 (z.B. aus beschädigtem EEPROM) schneidet vorn ab statt zu paniken
+        while val > 0 && idx > 0 {
             idx -= 1;
             buf[idx] = (val % 10) as u8 + b'0';
             val /= 10;
@@ -164,6 +165,14 @@ impl uDisplayFormatted for &Time {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn to_bytes_jahr_ueber_9999_stuerzt_nicht_ab() {
+        let mut dt = DateTime::default();
+        dt.set_date(12345, 1, 2);
+        let b = dt.to_bytes();
+        assert_eq!(&b[4..], b"-01-02T00:00:00Z");
+    }
 
     #[test]
     fn datum_vor_2000_stuerzt_nicht_ab() {

@@ -117,14 +117,15 @@ impl CanFrame {
         CanFrame {
             id,
             rtr: true,
-            len,
+            len: len.min(8),
             data: [0u8; 8],
         }
     }
 
     pub fn from_slice(id: u16, src: &[u8]) -> Self {
         let mut data = [0u8; 8];
-        let len = src.len();
+        // Klassisches CAN: höchstens 8 Datenbytes, Rest wird verworfen (kein Panic)
+        let len = src.len().min(8);
         data[..len].copy_from_slice(&src[..len]);
         CanFrame {
             id,
@@ -279,6 +280,13 @@ impl CanFrame {
 mod tests {
     use super::Reader;
     use crate::CanFrame;
+
+    #[test]
+    fn from_slice_ueber_8_byte_stuerzt_nicht_ab() {
+        let f = CanFrame::from_slice(0x100, &[1u8; 12]);
+        assert_eq!(f.data().len(), 8);
+        assert_eq!(CanFrame::remote_trans_rq(0x100, 15).data().len(), 8);
+    }
 
     #[test]
     fn reader_kurze_daten_kein_absturz() {

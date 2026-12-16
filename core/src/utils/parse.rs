@@ -79,6 +79,11 @@ impl ParseSlice for f32 {
         for c in slice {
             match c {
                 b'0'..=b'9' => {
+                    // mehr als 9 Nachkommastellen: ignorieren (f32 kann sie nicht auflösen,
+                    // `divisor` würde sonst als i32 überlaufen)
+                    if !first_part && divisor >= 1_000_000_000 {
+                        continue;
+                    }
                     let add = *c as i32 - 48;
                     if u > (i32::MAX - add) / 10 {
                         return Err(CoreError::ParseError);
@@ -112,6 +117,14 @@ impl ParseSlice for f32 {
 #[cfg(test)]
 mod tests {
     use super::ParseSlice;
+
+    #[test]
+    fn parse_f32_viele_nachkommastellen() {
+        // früher: i32-Überlauf von `divisor` ab 10 Nachkommastellen (Panic / NaN)
+        let v = f32::from_slice(b"0.123456789012345").unwrap();
+        assert!((v - 0.123_456_79).abs() < 1e-6);
+        assert!((f32::from_slice(b"-1.50").unwrap() + 1.5).abs() < 1e-6);
+    }
 
     #[test]
     fn parse_u32() {

@@ -139,7 +139,8 @@ impl Sound {
 
         // copy changes into buffer
         for idx in 0..(SAMPLES_COUNT) {
-            self.buffer[idx] = 2047 + (wave[idx] * volume_factor) as u16;
+            // 2047 als Float addieren: sonst schneidet `as u16` die negative Halbwelle ab
+            self.buffer[idx] = (2047.0 + wave[idx] * volume_factor) as u16;
         }
     }
 

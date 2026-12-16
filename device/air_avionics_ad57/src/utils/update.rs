@@ -99,8 +99,13 @@ fn update_available_private(fs: &mut FileSys) -> Option<SwVersion> {
         // SAFETY: Bereich STORAGE..STORAGE+512 KiB liegt innerhalb des Flash laut memory.x, 4-Byte-
         // ausgerichtet, nur lesend, jedes Bitmuster ist gültiges u32.
         let upper_flash_u32 = unsafe { &*core::ptr::with_exposed_provenance::<[u32; 0x2_0000]>(STORAGE) };
-        let new_app_start_idx = meta_data.new_app as usize - STORAGE;
-        let new_app_end_idx = new_app_start_idx + meta_data.new_app_len as usize;
+        // Metadaten stammen aus dem Flash und sind bis zur CRC-Prüfung unbestätigt: keine
+        // ungeprüfte Arithmetik / kein Slice-Panic bei beschädigtem Image.
+        let new_app_start_idx = (meta_data.new_app as usize).checked_sub(STORAGE)?;
+        let new_app_end_idx = new_app_start_idx.checked_add(meta_data.new_app_len as usize)?;
+        if new_app_end_idx / 4 < 3 || new_app_end_idx / 4 > upper_flash_u32.len() {
+            return None;
+        }
 
         // Check magic number
         if meta_data.magic != 0x1c80_73ab_2085_3579 {

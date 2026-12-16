@@ -237,14 +237,14 @@ impl DrawTarget for Display {
 
         match self.rotation {
             Rotation::Rotate180 => {
-                let mut row_start_idx = PORTRAIT_AVAIL_WIDTH as u32 - area.top_left.x as u32
-                    + (PORTRAIT_AVAIL_HEIGHT as u32 - area.top_left.y as u32) * DISPLAY_WIDTH;
-                for _y in 0..area.size.height {
+                // Gleiche Abbildung wie draw_iter: (W-1-x) + (H-1-y)*DISPLAY_WIDTH
+                for dy in 0..area.size.height {
+                    let row_start_idx = PORT_AVAIL_WID_M1 - area.top_left.x as u32
+                        + (PORT_AVAIL_HEI_M1 - (area.top_left.y as u32 + dy)) * DISPLAY_WIDTH;
                     for x in 0..area.size.width {
                         let idx = row_start_idx - x;
                         self.buf[idx as usize] = color.into_storage();
                     }
-                    row_start_idx -= DISPLAY_WIDTH;
                 }
             }
             _ => {

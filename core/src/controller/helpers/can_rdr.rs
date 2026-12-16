@@ -45,9 +45,12 @@ impl CoreController {
         }
         if frame.can_frame.id() == 0x521 {
             // Version Sensorbox
-            let mut bytes = [0u8; 4];
-            bytes.copy_from_slice(&frame.can_frame.data()[4..8]);
-            cm.sensor.sw_version = SwVersion::from_bytes(bytes);
+            // Frame kann kürzer als 8 Byte sein: kein Slice-Panic
+            if let Some(src) = frame.can_frame.data().get(4..8) {
+                let mut bytes = [0u8; 4];
+                bytes.copy_from_slice(src);
+                cm.sensor.sw_version = SwVersion::from_bytes(bytes);
+            }
         }
     }
 

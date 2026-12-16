@@ -47,6 +47,16 @@ jobs:
         with: { workspaces: "device/${{ matrix.crate }}" }
       - run: cd device/${{ matrix.crate }} && cargo +nightly build --release --target thumbv7em-none-eabihf
       - name: Strenge Lints (Bericht)
-        run: cd device/${{ matrix.crate }} && cargo +nightly clippy --release --target thumbv7em-none-eabihf -- -W clippy::undocumented_unsafe_blocks -W clippy::unwrap_used -W clippy::indexing_slicing -W static_mut_refs 2>&1 | tee ../../lint_${{ matrix.crate }}.txt | tail -5
+        # Warnungen sind nur Bericht; ein Übersetzungs-/deny-Fehler muss den Schritt aber rot machen
+        # (früher maskierte die Pipe auf tail den Exit-Code).
+        shell: bash
+        run: |
+          cd device/${{ matrix.crate }}
+          set +e
+          cargo +nightly clippy --release --target thumbv7em-none-eabihf -- -W clippy::undocumented_unsafe_blocks -W clippy::unwrap_used -W clippy::indexing_slicing -W static_mut_refs > ../../lint_${{ matrix.crate }}.txt 2>&1
+          rc=$?
+          tail -5 ../../lint_${{ matrix.crate }}.txt
+          exit $rc
       - uses: actions/upload-artifact@v4
+        if: always()
         with: { name: "lint_${{ matrix.crate }}", path: "lint_${{ matrix.crate }}.txt" }

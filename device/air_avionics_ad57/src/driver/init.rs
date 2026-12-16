@@ -175,12 +175,13 @@ pub fn hw_init(
         let (display, frame_buffer) =
             FrameBuffer::new(device.FSMC, dma2_streams.0, lcd_pins, lcd_reset, &mut delay);
 
-        // SAFETY: set_priority/unmask des DMA2-Stream0-Interrupts während der Init; der Handler
-        // greift auf bereits erzeugte Ressourcen zu, der Interrupt wird erst nach Erzeugung des
-        // FrameBuffers freigegeben (Reihenfolge im Code), nicht gegen den RTIC-Prioritätsplan
-        // geprüft.
+        // Die Priorität setzt RTIC (`priority=3` am Task `DMA2_STREAM0`). Ein roher
+        // `set_priority(.., 3)` wäre bei 4 Prioritätsbits die HÖCHSTE Hardware-Priorität und
+        // würde den RTIC-Plan (CAN/NMEA/Sperren) umgehen; deshalb hier nicht mehr gesetzt.
+        // SAFETY: unmask des DMA2-Stream0-Interrupts während der Init; der Handler greift auf
+        // bereits erzeugte Ressourcen zu, der Interrupt wird erst nach Erzeugung des
+        // FrameBuffers freigegeben (Reihenfolge im Code). UNGEPRÜFT am Gerät.
         unsafe {
-            core.NVIC.set_priority(interrupt::DMA2_STREAM0, 3);
             NVIC::unmask(interrupt::DMA2_STREAM0);
         }
 
