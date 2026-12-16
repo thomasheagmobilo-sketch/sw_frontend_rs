@@ -17,6 +17,7 @@ const SIGNATURE: u32 = 0x09d2_889f;
 const SIGNATURE2: u32 = 0x1234_5678;
 
 #[link_section = ".ccmram.BUFFERS"]
+// SAFETY: `MaybeUninit<T>` ist auch uninitialisiert gültig.
 static mut RESET_WATCH: MaybeUninit<ResetWatch> = unsafe { MaybeUninit::uninit().assume_init() };
 
 impl ResetWatch {

@@ -1,6 +1,5 @@
 pub use super::{HwVersion, MetaDataV1, SwVersion, SIZE_METADATA_V1};
 
-use core::mem::transmute;
 use heapless::String;
 
 #[derive(Clone)]
@@ -67,10 +66,12 @@ impl VersionCheck {
 
     pub fn analyse(&mut self, file_name: &str, meta_data: &[u8; SIZE_METADATA_V1]) {
         // we have to gnerate struct MetaDataV1 from binary stream, we check magic no so unsafe is ok
-        // SAFETY: UNGEPRÜFT – Größe passt, aber &[u8; N] hat Ausrichtung 1 und MetaDataV1 verlangt
-        // 8 (u64); die Ausrichtung wird nicht geprüft (in Tests stammt der Puffer aus
-        // MetaDataV1::to_bytes). Die Magic-Nummer wird erst danach geprüft.
-        let meta_data = unsafe { transmute::<&[u8; SIZE_METADATA_V1], &MetaDataV1>(meta_data) };
+        // SAFETY: `meta_data` ist ein Array mit genau SIZE_METADATA_V1 Bytes, also passt die Größe.
+        // `read_unaligned` verlangt keine Ausrichtung (das Byte-Array hat Ausrichtung 1,
+        // MetaDataV1 braucht 8). Die Felder sind Ganzzahlen bzw. Strukturen daraus; die
+        // Gültigkeit der Inhalte wird unten über Magic-Nummer und Versionen geprüft.
+        let meta_data: MetaDataV1 =
+            unsafe { core::ptr::read_unaligned(meta_data.as_ptr().cast::<MetaDataV1>()) };
         if meta_data.magic != 0x1c80_73ab_2085_3579 {
             return;
         }

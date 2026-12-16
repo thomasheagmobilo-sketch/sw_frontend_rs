@@ -27,6 +27,7 @@ impl<'a, T> LockGuard<'a, T> {
     /// Provides exclusive mutable access to the inner value.
     /// This is safe because the existence of the LockGuard guarantees exclusive access.
     pub fn as_mut(&mut self) -> Option<&mut T> {
+        // SAFETY: Der LockGuard hält `borrowed == true`; kein anderer Zugriff auf `value` möglich.
         unsafe { (*self.lock.value.get()).as_mut() }
     }
 }
@@ -74,6 +75,7 @@ impl<T> Lock<T> {
     /// Sets or replaces the internal value. Panics if the lock is currently borrowed.
     pub fn set(&self, value: T) {
         if let Ok(_guard) = self.try_lock() {
+            // SAFETY: `try_lock` war erfolgreich, `_guard` hält die Sperre bis zum Blockende.
             unsafe {
                 *self.value.get() = Some(value);
             }

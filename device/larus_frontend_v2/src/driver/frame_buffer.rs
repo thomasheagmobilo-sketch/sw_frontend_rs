@@ -30,11 +30,13 @@ impl FrameBuffer {
     pub fn new(mut ltdc: Ltdc) -> Self {
         let foreground = addr_of_mut!(FRAME_BUFFER_1);
         let background = addr_of_mut!(FRAME_BUFFER_2);
+        // `write_bytes` statt `&mut`-Zugriff: der Speicher liegt in .axisram (NOLOAD), ist also nicht
+        // initialisiert.
         // SAFETY: `new` läuft einmalig in der Initialisierung, bevor LTDC oder andere Kontexte die
         // Puffer nutzen; es existiert keine weitere Referenz auf die beiden statischen Puffer.
         unsafe {
-            (*foreground).fill(7); // Black
-            (*background).fill(7); // Black
+            core::ptr::write_bytes(foreground, 7, 1); // Black
+            core::ptr::write_bytes(background, 7, 1); // Black
         }
 
         ltdc.init_layer(background as *const u8);
