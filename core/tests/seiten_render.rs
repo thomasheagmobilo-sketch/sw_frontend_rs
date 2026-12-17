@@ -158,9 +158,9 @@ fn mitte_zeigt_soll_und_ist() {
     let fb = page(CenterView::BestClimb, adv);
     assert!(count(&fb, &reds, 82.0, 100.0, true) > 150);
     let (mut sx, mut sy, mut n) = (0.0, 0.0, 0.0);
-    for i in 0..W * W {
+    for (i, px) in fb.px.iter().enumerate() {
         let d = dist(i);
-        if fb.px[i] == Colors::White && d > 66.0 && d < 80.0 && i / W < 215 {
+        if *px == Colors::White && d > 66.0 && d < 80.0 && i / W < 215 {
             sx += (i % W) as f32 - 240.0;
             sy += 240.0 - (i / W) as f32;
             n += 1.0;
@@ -225,12 +225,12 @@ macro_rules! controller {
     }};
 }
 
+/// Ton je 100 ms, gesendete Frames, Ereignisse an die Leerlaufschleife, Modell
+type Lauf = (Vec<(u16, bool, i8)>, Vec<Frame>, usize, CoreModel);
+
 /// Lässt den Controller 20 s laufen; liefert Ton (Frequenz, Dauerton, Lautstärke) je 100 ms,
 /// die gesendeten CAN-Frames, die Zahl der Ereignisse an die Leerlaufschleife und das Modell.
-fn run(
-    center: CenterView,
-    base: BaseDisplay,
-) -> (Vec<(u16, bool, i8)>, Vec<Frame>, usize, CoreModel) {
+fn run(center: CenterView, base: BaseDisplay) -> Lauf {
     let mut cm = circling_model();
     cm.config.center_circling = center;
     cm.config.base_display = base;
@@ -326,8 +326,8 @@ fn mitte_draufsicht_seitenrichtig() {
         assert!(adv.shift_m >= SHIFT_MIN_M && !adv.shift_now, "{}", all[k].0);
         let fb = page(CenterView::BestClimb, adv);
         let (mut sx, mut sy, mut n) = (0.0, 0.0, 0.0);
-        for i in 0..W * W {
-            if blues.contains(&fb.px[i]) && dist(i) < 60.0 {
+        for (i, px) in fb.px.iter().enumerate() {
+            if blues.contains(px) && dist(i) < 60.0 {
                 sx += (i % W) as f32 - 240.0;
                 sy += 233.0 - (i / W) as f32;
                 n += 1.0;
@@ -649,8 +649,9 @@ fn alter_sensor_zeigt_keine_daten() {
 }
 
 /// Die Tendenz des Kernabstands über den ganzen Rechenweg: der Kern rückt 20 s lang näher,
-/// bleibt 14 s stehen und entfernt sich dann. Die Querneigung zittert dabei um ±1°, so dass die
-/// rohe Richtung der Änderung fast jeden Takt wechselt; die gezeigte Tendenz wechselt nur an den
+/// bleibt 14 s stehen und entfernt sich dann. Die Kernlage zittert dabei um ±1,5 m, so dass die
+/// rohe Richtung der Änderung fast jeden Takt wechselt (ein Zittern der Querneigung nimmt seit
+/// Runde 8 schon die Mittelung des Kreisradius weg); die gezeigte Tendenz wechselt nur an den
 /// drei echten Übergängen.
 #[test]
 fn controller_zeigt_tendenz() {
@@ -664,7 +665,7 @@ fn controller_zeigt_tendenz() {
         if ms % 100 == 0 {
             let t = ms as f32 * 0.001;
             let jitter: f32 = if (ms / 100) % 2 == 0 { 1.0 } else { -1.0 };
-            cm.sensor.euler_roll = (40.0 + jitter).deg();
+            cm.sensor.euler_roll = 40.0_f32.deg();
             cm.sensor.euler_yaw = 0.0_f32.deg();
             cm.sensor.turn_rate = 0.3.rad_s();
             let ahead = if t < 20.0 {
@@ -674,6 +675,7 @@ fn controller_zeigt_tendenz() {
             } else {
                 30.0 + 3.0 * (t - 34.0)
             };
+            let ahead = ahead + 1.5 * jitter;
             let tick = cm.control.alive_ticks;
             cm.sensor
                 .thermal

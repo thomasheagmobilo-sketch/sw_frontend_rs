@@ -786,13 +786,37 @@ fn tendenz_neben_dem_kernabstand() {
 /// Wiedergabe aufgezeichneter Sensor-Frames (1 Hz): `BC_ECHTFLUG` nennt eine CSV-Datei mit den
 /// Spalten `t_s,yaw_rad,roll_rad,tas_ms,…,can` (letzte Spalte: die 8 Byte des Frames 0x12c als
 /// Hex). Ohne die Variable tut der Test nichts. Geprüft wird, dass jede Zeile gezeichnet werden
-/// kann und nur endliche Zahlen entstehen; Bilder gehen nach `BC_BILDER`.
+/// kann und nur endliche Zahlen entstehen; Bilder gehen nach `BC_BILDER` (ein Bild je Zeile,
+/// 0,7 MB – nur für kurze Auszüge setzen). `BC_ECHT_SPRUNG_MAX` nennt, wie oft der gezeigte
+/// Kernabstand von einer Sekunde zur nächsten um mehr als 50 m springen darf. `BC_ECHT_REIHE`
+/// nennt eine Datei für die Zeitreihe (Abstand vor und nach der Mittelung des Kreisradius).
 #[test]
 fn echtflug_wiedergabe() {
     let Ok(path) = std::env::var("BC_ECHTFLUG") else {
         return;
     };
     let text = std::fs::read_to_string(&path).expect("Datei lesbar");
+    // Polare: ohne Angabe die des Tests; `BC_ECHT_MUSTER` nennt ein Muster des Polarenspeichers,
+    // dazu Pilotenmasse `BC_ECHT_PILOT_KG` (sonst 90) und Luftdichte `BC_ECHT_DICHTE` (sonst 1,1)
+    let env_num = |name: &str, default: f32| {
+        std::env::var(name).map_or(default, |v| v.parse().expect("Zahl"))
+    };
+    let (polar, polar_name) = match std::env::var("BC_ECHT_MUSTER") {
+        Ok(name) => {
+            use corelib::flight_physics::polar_store::POLARS;
+            use corelib::*;
+            let basic = *POLARS.iter().find(|p| p.name == name).expect("Muster");
+            let mut gd = GliderData::from_basic_glider_data(basic);
+            gd.pilot_weight = env_num("BC_ECHT_PILOT_KG", 90.0).kg();
+            let mut polar = Polar::default();
+            polar.recalc_glider(&gd);
+            polar.recalc(&gd, Density::from_kg_m3(env_num("BC_ECHT_DICHTE", 1.1)));
+            let cp = polar.circle_polar().expect("Polare plausibel");
+            println!("Polare {name}: {cp:?}");
+            (cp, name)
+        }
+        Err(_) => (POLAR, "LS-3-Polare des Tests".to_string()),
+    };
     let mut rx = ThermalRx::default();
     let mut counts = std::collections::BTreeMap::new();
     // Kennzahlen der Anzeige: Sprünge von Sekunde zu Sekunde und Wechsel der Ampel
@@ -800,10 +824,12 @@ fn echtflug_wiedergabe() {
     let mut prev_t = -10.0f32;
     let (mut ok_s, mut shift_s, mut now_s, mut warn_s) = (0u32, 0u32, 0u32, 0u32);
     let (mut jump_shift, mut jump_bank, mut level_changes) = (0u32, 0u32, 0u32);
+    let (mut now_changes, mut trend_changes, mut arrow_changes) = (0u32, 0u32, 0u32);
     let mut levels = [0u32; 4];
     // Verteilungen im Zustand Ok: Verlust gesamt / durch Querneigung / durch Versatz, Versatz,
     // Querneigung ist − soll (Grad), Fahrt, Aufwind im Kern, Radius des Aufwinds
     let mut dist: [Vec<f32>; 8] = Default::default();
+    let mut series = String::from("t_s,ok,roh_m,gezeigt_m,radius_m,radius_mittel_m,roll_grad\n");
     for (i, line) in text.lines().skip(1).enumerate() {
         let col: Vec<&str> = line.split(',').collect();
         let num = |k: usize| col[k].parse::<f32>().expect("Zahl");
@@ -817,7 +843,7 @@ fn echtflug_wiedergabe() {
         let mut adv = advise(
             &rx,
             tick,
-            Some(&POLAR),
+            Some(&polar),
             &FlightState {
                 heading: num(1),
                 roll: num(2),
@@ -825,7 +851,18 @@ fn echtflug_wiedergabe() {
             },
         );
         // Schaltabstände wie im Gerät
+        let raw_shift = adv.shift_m;
         settle(&prev, &mut adv);
+        series.push_str(&format!(
+            "{},{},{:.1},{:.1},{:.1},{:.1},{:.1}\n",
+            num(0),
+            (adv.status == Status::Ok) as u8,
+            raw_shift,
+            adv.shift_m,
+            adv.radius,
+            adv.radius_shift,
+            num(2) / DEG
+        ));
         let follows = num(0) - prev_t <= 1.5 && prev.status == Status::Ok;
         if adv.status == Status::Ok {
             ok_s += 1;
@@ -848,6 +885,9 @@ fn echtflug_wiedergabe() {
                 jump_shift += ((adv.shift_m - prev.shift_m).abs() > 50.0) as u32;
                 jump_bank += ((adv.bank_opt_deg - prev.bank_opt_deg).abs() > 10) as u32;
                 level_changes += (adv.level != prev.level) as u32;
+                now_changes += (adv.shift_now != prev.shift_now) as u32;
+                trend_changes += (adv.trend != prev.trend) as u32;
+                arrow_changes += (adv.has_shift != prev.has_shift) as u32;
             }
         }
         warn_s += adv.stall_warning as u32;
@@ -862,18 +902,33 @@ fn echtflug_wiedergabe() {
         ] {
             assert!(v.is_finite(), "Zeile {i}: {adv:?}");
         }
-        let fb = render(&adv);
-        fb.save(&format!("echt_{:05}", num(0) as u32));
+        // `BC_ECHT_NUR_ZAHLEN` lässt das Zeichnen aus (nur die Kennzahlen, zehnmal schneller)
+        if std::env::var("BC_ECHT_NUR_ZAHLEN").is_err() {
+            let fb = render(&adv);
+            fb.save(&format!("echt_{:05}", num(0) as u32));
+        }
         let key = format!("{:?} r_known={}", adv.status, adv.r_known);
         *counts.entry(key).or_insert(0u32) += 1;
     }
     println!("Echtflug {path}: {counts:?}");
     println!(
         "Anzeige: Ok {ok_s} s, Kernpfeil {shift_s} s, AUFRICHTEN {now_s} s, FAHRT {warn_s} s \
-         (LS-3-Polare); Ampel unbekannt/grün/gelb/rot {levels:?}; von Sekunde zu Sekunde: \
+         ({polar_name}); Ampel unbekannt/grün/gelb/rot {levels:?}; von Sekunde zu Sekunde: \
          Kernabstand springt über 50 m {jump_shift}, Soll-Querneigung über 10° {jump_bank}, \
-         Ampelwechsel {level_changes}"
+         Ampelwechsel {level_changes}, AUFRICHTEN an/aus {now_changes}, Tendenz-Marke wechselt \
+         {trend_changes}, Kernpfeil an/aus {arrow_changes}"
     );
+    if let Ok(file) = std::env::var("BC_ECHT_REIHE") {
+        std::fs::write(file, series).expect("Zeitreihe schreibbar");
+    }
+    // Obergrenze für Sprünge des Kernabstands, wenn der Aufrufer eine nennt
+    if let Ok(max) = std::env::var("BC_ECHT_SPRUNG_MAX") {
+        let max: u32 = max.parse().expect("Zahl");
+        assert!(
+            jump_shift <= max,
+            "Kernabstand springt {jump_shift}-mal über 50 m, erlaubt {max}"
+        );
+    }
     if !dist[0].is_empty() {
         let names = [
             "Verlust m/s",

@@ -168,11 +168,15 @@ pub fn scene_in(r: f32, bank_deg: f32, tas: f32, off: (f32, f32)) -> Advice {
 
 pub fn scenes() -> Vec<(&'static str, Advice)> {
     let b = optimum(&POLAR, 3.0, 110.0).bank / DEG;
-    let mut no_polar = Advice::default();
-    no_polar.status = Status::NoPolar;
-    let mut searching = Advice::default();
-    searching.status = Status::Searching;
-    searching.confidence = 0.2;
+    let no_polar = Advice {
+        status: Status::NoPolar,
+        ..Advice::default()
+    };
+    let searching = Advice {
+        status: Status::Searching,
+        confidence: 0.2,
+        ..Advice::default()
+    };
     vec![
         ("1_kern_vorne_links", scene(b, 26.0, (-70.0, 70.0))),
         ("2_zu_flach", scene(24.0, 26.0, (0.0, 0.0))),

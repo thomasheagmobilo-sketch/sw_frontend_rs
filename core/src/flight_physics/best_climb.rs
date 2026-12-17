@@ -66,6 +66,8 @@ pub const SHIFT_NOW_HOLD_HALF_WIDTH: f32 = 32.0 * DEG;
 pub const NUMBER_HOLD: f32 = 0.75;
 /// Tendenz des Kernabstands: erst eine Änderung um so viele Meter gilt als Schritt
 pub const TREND_STEP_M: f32 = 10.0;
+/// Drehung, über die der eigene Kreisradius für den gezeigten Kernabstand gemittelt wird
+pub const SHIFT_RADIUS_TURN: f32 = core::f32::consts::FRAC_PI_2;
 /// Ohne weiteren Schritt erlischt die Tendenz nach so vielen Empfehlungen (10 Hz: 6 s)
 pub const TREND_HOLD_TICKS: u8 = 60;
 
@@ -498,6 +500,12 @@ pub struct Advice {
     pub band_lo: f32,
     pub band_hi: f32,
     pub radius: f32,
+    /// Eigener Kreisradius, über etwa einen Viertelkreis gemittelt; nur er geht in den
+    /// gezeigten Kernabstand ein. [`advise`] setzt ihn auf `radius`, [`settle`] mittelt.
+    pub radius_shift: f32,
+    /// Zeit dieser Empfehlung in 100-ms-Takten; [`settle`] rechnet daraus die Drehung seit der
+    /// vorigen
+    pub tick: u32,
     pub r_thermal: f32,
     pub w0: f32,
     pub confidence: f32,
@@ -538,15 +546,54 @@ fn hold_number(shown: i16, x: f32) -> i16 {
     }
 }
 
+/// Mittelt den eigenen Kreisradius über etwa einen Viertelkreis und rechnet damit Kernabstand
+/// und Pfeilrichtung neu. Der Radius v²/(g·tan φ) folgt jeder Böe in der Querneigung; im Flug
+/// sprang der gezeigte Abstand deshalb von Sekunde zu Sekunde, obwohl die Kernlage ruhig war.
+/// Gewichtet wird mit der Drehung seit der vorigen Empfehlung, nicht mit der Zahl der Aufrufe:
+/// nach [`SHIFT_RADIUS_TURN`] Drehung sind 63 % einer Änderung übernommen. Die Drehung folgt
+/// aus Zeit, Querneigung und Radius (ω = √(g·tan φ / r)), nicht aus dem gemessenen Kurs: ein
+/// stehender oder unsinniger Kurs hält das Mittel so nicht an.
+///
+/// Nur der gezeigte Abstand ist gemittelt. Überziehwarnung, Soll-Querneigung, Verlust und Ampel
+/// rechnet [`advise`] weiter mit Querneigung und Fahrt des Augenblicks.
+fn smooth_shift(prev: &Advice, adv: &mut Advice) {
+    let seconds = adv.tick.wrapping_sub(prev.tick) as f32 * 0.1;
+    let turned = sqrt(G * tan(adv.bank.abs()) / adv.radius) * seconds;
+    let mut weight = 1.0 - exp_neg(turned / SHIFT_RADIUS_TURN);
+    // Drehung ohne Zahl: Mittel anhalten; voriges Mittel unbrauchbar: neu beginnen
+    if !weight.is_finite() {
+        weight = 0.0;
+    }
+    if !(prev.radius_shift.is_finite() && prev.radius_shift > 0.0) {
+        weight = 1.0;
+    }
+    let weight = clampf(weight, 0.0, 1.0);
+    let mean = prev.radius_shift + weight * (adv.radius - prev.radius_shift);
+    // Das Mittel liegt immer zwischen vorigem Mittel und neuem Wert; alles andere ist ein
+    // Rechenfehler und fällt auf den Augenblickswert zurück
+    let diff = adv.radius - mean;
+    if !mean.is_finite() || !diff.is_finite() || diff == 0.0 {
+        return;
+    }
+    adv.radius_shift = mean;
+    // advise hat mit dem Augenblicksradius gerechnet: Kreismitte um den Unterschied versetzen
+    adv.shift_right += if adv.turn_right { diff } else { -diff };
+    adv.shift_m = sqrt(adv.shift_right * adv.shift_right + adv.shift_ahead * adv.shift_ahead);
+    adv.shift_bearing = F32Ext::atan2(adv.shift_right, adv.shift_ahead);
+    adv.trend_ref_m = adv.shift_m;
+    adv.has_shift = adv.shift_m >= SHIFT_MIN_M;
+}
+
 /// Beruhigt, was die Anzeige schaltet: Ampelstufe, Kernpfeil, „jetzt aufrichten“ und die beiden
 /// Zahlen wechseln gegenüber der vorigen Empfehlung `prev` erst mit Schaltabstand. Die
 /// Messwerte selbst (Querneigung, Verlust, Verlagerung) bleiben unverzögert.
 pub fn settle(prev: &Advice, adv: &mut Advice) {
-    if prev.status != Status::Ok
-        || adv.status != Status::Ok
-        || prev.turn_right != adv.turn_right
-        || prev.r_known != adv.r_known
-    {
+    if prev.status != Status::Ok || adv.status != Status::Ok || prev.turn_right != adv.turn_right {
+        return;
+    }
+    // der eigene Kreisradius hängt nicht daran, ob der Sensor den Radius des Aufwinds kennt
+    smooth_shift(prev, adv);
+    if prev.r_known != adv.r_known {
         return;
     }
     // Tendenz des Kernabstands: ein Schritt zählt erst ab TREND_STEP_M gegenüber dem Abstand
@@ -688,6 +735,8 @@ pub fn advise(
     adv.band_lo = opt.band_lo;
     adv.band_hi = opt.band_hi;
     adv.radius = radius;
+    adv.radius_shift = radius;
+    adv.tick = now_tick;
     adv.r_thermal = msg.r;
     adv.w0 = msg.w0;
     adv.climb_opt = opt.climb;
@@ -1508,7 +1557,7 @@ mod tests {
         let t = trends(&mut prev, (0..100).map(|_| rest));
         let off = t.iter().position(|x| *x == Trend::Steady).unwrap();
         assert_eq!(off + 1 + age, TREND_HOLD_TICKS as usize);
-        assert_eq!(switches(&t), 0 + 1);
+        assert_eq!(switches(&t), 1);
 
         // Umkehr: erst der ganze Schritt in Gegenrichtung schaltet um
         let mut prev = with_shift(60.0);
