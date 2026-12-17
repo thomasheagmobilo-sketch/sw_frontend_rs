@@ -1,14 +1,54 @@
 use crate::{
     controller::persist::{persist_set, set_vario_mode},
+    flight_physics::{
+        best_climb::{advise, CirclePolar, FlightState},
+        Polar,
+    },
     model::{GpsState, SystemState, TcrMode, VarioModeControl},
     utils::Variant,
-    CoreController, CoreModel, Echo, FloatToLength, FloatToSpeed, FlyMode, IdleEvent,
-    PersistenceId, VarioMode,
+    CanConfigId, CanFrame, CoreController, CoreModel, Echo, FloatToLength, FloatToSpeed, FlyMode,
+    Frame, GenericId, IdleEvent, PersistenceId, VarioMode,
 };
 use num::clamp;
 
+const BEST_CLIMB_POLAR_PERIOD_S: u32 = 5;
+
+/// Frame "set system wide config item" mit der Kreisflugpolare für den Sensor
+pub fn best_climb_polar_frame(polar: Option<CirclePolar>) -> Option<Frame> {
+    let data = polar?.encode()?;
+    Some(Frame::generic(
+        CanFrame::empty_from_id(0)
+            .push_u16(CanConfigId::CirclingPolar as u16)
+            .push_slice(&data),
+        GenericId::SetSysSetting as u16,
+    ))
+}
+
+/// Rechnet die Empfehlung für das Kreisen neu (10 Hz, nur wenn die Seite gezeigt wird)
+pub fn best_climb_advice(cm: &mut CoreModel, polar: &Polar) {
+    let fs = FlightState {
+        roll: cm.sensor.euler_roll.to_radians(),
+        heading: cm.sensor.euler_yaw.to_radians(),
+        tas: cm.sensor.airspeed.tas().to_m_s(),
+    };
+    cm.calculated.best_climb = advise(
+        &cm.sensor.thermal,
+        cm.control.alive_ticks,
+        polar.circle_polar().as_ref(),
+        &fs,
+    );
+}
+
 pub fn recalc_polar(cm: &mut CoreModel, cc: &mut CoreController) {
     cc.polar.recalc(&cm.glider_data, cm.sensor.density);
+
+    // Der Sensor braucht die Polare, um aus dem Vario das Steigen der Luftmasse zu rechnen.
+    // Alle 5 s, damit ein neu gestarteter Sensor sie bald wieder hat.
+    if (cm.control.alive_ticks / 10).is_multiple_of(BEST_CLIMB_POLAR_PERIOD_S) {
+        if let Some(frame) = best_climb_polar_frame(cc.polar.circle_polar()) {
+            let _ = cc.p_tx_frames.enqueue(frame); // ignore when queue is full
+        }
+    }
 
     let _ = cc.scheduler.chain(speed_to_fly);
 }
@@ -239,4 +279,34 @@ fn sync_config_items(cm: &mut CoreModel, cc: &mut CoreController) {
 
 fn check_can_sw_update(cm: &mut CoreModel, cc: &mut CoreController) {
     cc.bintrans_tick(cm);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Der Sensor liest: Kennung 0x10 als u16 LE, dann sechs Byte Polare
+    /// (CAN_listener.cpp, thermal_polar_can_decode). Bytes wie in testvektor_polare.txt.
+    #[test]
+    fn polaren_frame_fuer_den_sensor() {
+        let polar = CirclePolar {
+            v_ms: 22.52,
+            s_min: 0.65,
+            a: 0.0011,
+            v_stall: 19.0,
+        };
+        match best_climb_polar_frame(Some(polar)) {
+            Some(Frame::Generic(frame)) => {
+                assert_eq!(frame.generic_id, GenericId::SetSysSetting as u16);
+                assert_eq!(
+                    frame.can_frame.data(),
+                    &[0x10, 0x00, 0xcc, 0x08, 0x8a, 0x02, 0x4c, 0x04]
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        // ohne Polare und mit unplausibler Polare wird nichts gesendet
+        assert!(best_climb_polar_frame(None).is_none());
+        assert!(best_climb_polar_frame(Some(CirclePolar { a: 0.0, ..polar })).is_none());
+    }
 }

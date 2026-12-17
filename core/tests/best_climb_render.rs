@@ -1,0 +1,703 @@
+//! Zeichnet die Ansicht „Best Climb“ ohne Gerät in einen Bildspeicher.
+//!
+//! Die Prüfungen laufen immer. Bilder werden nur geschrieben, wenn die Umgebungsvariable
+//! `BC_BILDER` ein Verzeichnis nennt (rohe RGB-Dateien 480×480, drei Byte je Bildpunkt).
+
+#![allow(clippy::field_reassign_with_default)]
+
+use corelib::best_climb::*;
+use corelib::{draw_advice, Colors, CoreError, Look};
+use embedded_graphics::{pixelcolor::Rgb888, prelude::*, primitives::Rectangle};
+use u8g2_fonts::{fonts, FontRenderer};
+
+const W: usize = 480;
+
+struct Fb {
+    px: Vec<Colors>,
+    /// einzeln gesetzte Bildpunkte
+    puts: usize,
+    /// Läufe (`fill_solid`) und die Bildpunkte darin
+    runs: usize,
+    run_px: usize,
+}
+
+impl Fb {
+    fn new() -> Self {
+        Fb {
+            px: vec![Colors::Black; W * W],
+            puts: 0,
+            runs: 0,
+            run_px: 0,
+        }
+    }
+    fn lit(&self, x: usize, y: usize) -> bool {
+        self.px[y * W + x] != Colors::Black
+    }
+    fn save(&self, name: &str) {
+        if let Ok(dir) = std::env::var("BC_BILDER") {
+            let mut raw = Vec::with_capacity(W * W * 3);
+            for c in &self.px {
+                let rgb = Rgb888::from(*c);
+                raw.extend_from_slice(&[rgb.r(), rgb.g(), rgb.b()]);
+            }
+            std::fs::write(format!("{dir}/{name}.rgb"), raw).unwrap();
+        }
+    }
+}
+
+impl OriginDimensions for Fb {
+    fn size(&self) -> Size {
+        Size::new(W as u32, W as u32)
+    }
+}
+
+impl DrawTarget for Fb {
+    type Color = Colors;
+    type Error = CoreError;
+    // Löschen ist auf dem Gerät ein schnelles Füllen und zählt nicht zum Zeichenaufwand
+    fn clear(&mut self, color: Colors) -> Result<(), CoreError> {
+        self.px.fill(color);
+        Ok(())
+    }
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), CoreError>
+    where
+        I: IntoIterator<Item = Pixel<Colors>>,
+    {
+        for Pixel(p, c) in pixels {
+            if p.x >= 0 && p.y >= 0 && (p.x as usize) < W && (p.y as usize) < W {
+                self.px[p.y as usize * W + p.x as usize] = c;
+                self.puts += 1;
+            }
+        }
+        Ok(())
+    }
+    // Auf den Geräten ein Speicherfüllen je Zeile
+    fn fill_solid(&mut self, area: &Rectangle, color: Colors) -> Result<(), CoreError> {
+        let area = area.intersection(&self.bounding_box());
+        for p in area.points() {
+            self.px[p.y as usize * W + p.x as usize] = color;
+        }
+        self.runs += area.size.height as usize;
+        self.run_px += (area.size.width * area.size.height) as usize;
+        Ok(())
+    }
+}
+
+// Hauptzahl wie auf dem Gerät mit 480er Display: dessen große Schrift
+const MAIN: FontRenderer = FontRenderer::new::<fonts::u8g2_font_fub30_tf>();
+const VALUE: FontRenderer = FontRenderer::new::<fonts::u8g2_font_fub20_tr>();
+const LABEL: FontRenderer = FontRenderer::new::<fonts::u8g2_font_fub11_tr>();
+
+fn render(adv: &Advice) -> Fb {
+    render_with(adv, true)
+}
+
+fn render_with(adv: &Advice, shading: bool) -> Fb {
+    let mut fb = Fb::new();
+    let look = Look {
+        main: &MAIN,
+        value: &VALUE,
+        label: &LABEL,
+        shading,
+    };
+    draw_advice(&mut fb, adv, &look, W as u32).unwrap();
+    fb
+}
+
+const POLAR: CirclePolar = CirclePolar {
+    v_ms: 22.5,
+    s_min: 0.65,
+    a: 0.0011,
+    v_stall: 19.0,
+};
+const W0: f32 = 3.0;
+const R: f32 = 110.0;
+
+/// Empfehlung für einen Kreis mit Querneigung `bank_deg` (rechts positiv), Nase nach Norden.
+/// `off` ist die Lage des Kerns relativ zur Kreismitte: rechts, voraus in m.
+fn scene(bank_deg: f32, tas: f32, off: (f32, f32), r_known: bool, confidence: f32) -> Advice {
+    let roll = bank_deg * DEG;
+    let radius = circle_radius(roll, tas);
+    let centre = if roll > 0.0 { radius } else { -radius };
+    let msg = ThermalMsg {
+        w0: W0,
+        r: R,
+        confidence,
+        valid: true,
+        circling: true,
+        r_known,
+        polar_from_display: true,
+        counter: 1,
+        core_east: centre + off.0,
+        core_north: off.1,
+    };
+    let mut rx = ThermalRx::default();
+    rx.receive(msg, 100);
+    advise(
+        &rx,
+        101,
+        Some(&POLAR),
+        &FlightState {
+            roll,
+            heading: 0.0,
+            tas,
+        },
+    )
+}
+
+fn opt_bank_deg() -> f32 {
+    optimum(&POLAR, W0, R).bank / DEG
+}
+
+fn scenes() -> Vec<(&'static str, Advice)> {
+    let b = opt_bank_deg();
+    let v = 26.0;
+    let silent = Advice::default();
+    let mut straight = scene(b, v, (0.0, 0.0), true, 0.9);
+    straight.status = Status::NotCircling;
+    let mut no_polar = Advice::default();
+    no_polar.status = Status::NoPolar;
+    vec![
+        ("01_zentriert_optimal", scene(b, v, (0.0, 0.0), true, 0.9)),
+        ("02_zu_flach", scene(24.0, v, (0.0, 0.0), true, 0.9)),
+        ("03_zu_steil", scene(56.0, 29.0, (0.0, 0.0), true, 0.9)),
+        ("04_kern_links", scene(b, v, (-60.0, 0.0), true, 0.9)),
+        ("05_kern_rechts", scene(b, v, (60.0, 0.0), true, 0.9)),
+        ("06_kern_vorne", scene(b, v, (-70.0, 70.0), true, 0.9)),
+        (
+            "07_linkskreis_kern_hinten",
+            scene(-b, v, (30.0, -50.0), true, 0.9),
+        ),
+        ("08_radius_unbekannt", scene(b, v, (45.0, 35.0), false, 0.6)),
+        ("09_wenig_konfidenz", scene(b, v, (45.0, 35.0), true, 0.2)),
+        ("10_sensor_stumm", silent),
+        ("11_kein_kreisflug", straight),
+        ("12_zu_langsam", scene(50.0, 23.5, (0.0, 30.0), true, 0.9)),
+        ("13_polare_fehlt", no_polar),
+    ]
+}
+
+#[test]
+fn bilderreihe() {
+    for (name, adv) in scenes() {
+        // ohne Schattierung (Stufenregler aus): flache Flächen, weniger Läufe
+        let flat = render_with(&adv, false);
+        flat.save(&format!("flach_{name}"));
+        println!(
+            "Flach {name}: {} Bildpunkte einzeln, {} Läufe mit {} Bildpunkten",
+            flat.puts, flat.runs, flat.run_px
+        );
+        assert!(flat.puts < 9_000 && flat.runs < 3_000, "{name} flach");
+        let fb = render(&adv);
+        fb.save(&format!("band_{name}"));
+        // Rundes Display: außerhalb des Kreises bleibt alles schwarz
+        for y in 0..W {
+            for x in 0..W {
+                let (dx, dy) = (x as f32 - 240.0, y as f32 - 240.0);
+                assert!(
+                    !fb.lit(x, y) || dx * dx + dy * dy < 240.0 * 240.0,
+                    "{name}: Bildpunkt {x},{y} außerhalb des Runds"
+                );
+            }
+        }
+        // Aufwandsgrenze: so viele einzelne Bildpunkte und Läufe setzt ein Bild höchstens.
+        // Vor dem Umbau auf Läufe waren es 32 202 bis 41 875 einzelne Bildpunkte.
+        assert!(fb.puts < 9_000, "{name}: {} Bildpunkte", fb.puts);
+        assert!(fb.runs < 6_000, "{name}: {} Läufe", fb.runs);
+        // Flächen gehen als Läufe hinaus, nicht Punkt für Punkt
+        assert!(
+            fb.run_px > 4 * fb.puts,
+            "{name}: {} / {}",
+            fb.run_px,
+            fb.puts
+        );
+        println!(
+            "Band {name}: {} Bildpunkte einzeln, {} Läufe mit {} Bildpunkten",
+            fb.puts, fb.runs, fb.run_px
+        );
+    }
+}
+
+#[test]
+fn szenen_haben_den_gemeinten_zustand() {
+    let s = scenes();
+    let get = |n: &str| s.iter().find(|(name, _)| name.contains(n)).unwrap().1;
+    assert_eq!(get("optimal").level, Level::Green);
+    assert_ne!(get("zu_flach").level, Level::Green);
+    assert_ne!(get("zu_steil").level, Level::Green);
+    assert!(get("kern_links").shift_right < -50.0);
+    assert!(get("kern_rechts").shift_right > 50.0);
+    assert!(get("kern_vorne").shift_ahead > 50.0);
+    assert!(!get("linkskreis").turn_right);
+    assert_eq!(get("unbekannt").level, Level::Unknown);
+    assert_eq!(get("konfidenz").status, Status::Searching);
+    assert_eq!(get("stumm").status, Status::NoData);
+    assert!(get("langsam").stall_warning);
+}
+
+/// Der Kern rechts muss rechts gezeichnet werden: das Bild der gespiegelten Lage ist das
+/// Spiegelbild. Geprüft wird oberhalb der Zahlen, denn Ziffern spiegeln nicht.
+#[test]
+fn spiegelbild() {
+    let b = opt_bank_deg();
+    let right = render(&scene(b, 26.0, (55.0, 40.0), true, 0.9));
+    let left = render(&scene(-b, 26.0, (-55.0, 40.0), true, 0.9));
+    let (mut differ, mut lit_right, mut lit_left) = (0, 0, 0);
+    // Fenster der Draufsicht (Mitte 240/212, Halbmesser 58): dort stehen keine Ziffern
+    for y in 150..290 {
+        for x in 150..=330 {
+            if right.lit(x, y) != left.lit(W - x, y) {
+                differ += 1;
+            }
+            if right.lit(x, y) {
+                if x > 240 {
+                    lit_right += 1;
+                } else {
+                    lit_left += 1;
+                }
+            }
+        }
+    }
+    assert!(differ < 40, "{differ} Bildpunkte nicht gespiegelt");
+    // Flugzeug links auf dem Kreis, Kern rechts: rechts liegt deutlich mehr
+    assert!(lit_right > lit_left + 200, "{lit_right} / {lit_left}");
+    // Zeiger und Soll-Zone liegen auf der Seite des Kreises: farbige Bildpunkte im Band
+    let colored = |fb: &Fb, x0: usize| {
+        let mut n = 0;
+        for y in 0..150 {
+            for x in x0..x0 + 240 {
+                let rgb = Rgb888::from(fb.px[y * W + x]);
+                n += (rgb.r() != rgb.g() || rgb.g() != rgb.b()) as usize;
+            }
+        }
+        n
+    };
+    assert!(colored(&right, 240) > 100 && colored(&right, 0) == 0);
+    assert!(colored(&left, 0) > 100 && colored(&left, 240) == 0);
+}
+
+/// Lage eines Bildpunkts zur Skalenmitte: Abstand und Winkel ab oben (rechts positiv), in Grad
+fn polar(x: usize, y: usize) -> (f32, f32) {
+    let (dx, dy) = (x as f32 - 240.0, y as f32 - 240.0);
+    ((dx * dx + dy * dy).sqrt(), dx.atan2(-dy).to_degrees())
+}
+
+/// Das Band wird ohne Winkelfunktion je Bildpunkt und in Läufen gezeichnet. Gegen die
+/// Beschreibung geprüft: Mitte 240/240, innen 179, außen 233, von −65° bis +65°, runde Enden.
+#[test]
+fn band_geometrie() {
+    let mut adv = Advice::default();
+    adv.status = Status::NoData;
+    // Helligkeit der Stufen quer über das Band
+    let level = |c: Colors| match c {
+        Colors::Silver => 1,
+        Colors::LightGray => 2,
+        Colors::Gainsboro => 3,
+        Colors::WhiteSmoke => 4,
+        Colors::White => 5,
+        _ => 0,
+    };
+    for shading in [false, true] {
+        let fb = render_with(&adv, shading);
+        let (mut inside, mut beyond, mut shadow, mut rim) = (0, 0, 0, 0);
+        for y in 0..W {
+            for x in 0..W {
+                let (rho, ang) = polar(x, y);
+                let c = fb.px[y * W + x];
+                // Streifen am Innenrand: frei von Ziffern und Teilstrichen
+                if (180.5..=188.0).contains(&rho) && ang.abs() < 64.5 {
+                    if shading {
+                        assert!(level(c) > 0 && level(c) < 5, "{x}/{y}: {c:?} im Schatten");
+                        shadow += usize::from(rho < 181.5 && c == Colors::Silver);
+                    } else {
+                        assert!(c == Colors::White, "{x}/{y}: {c:?} im Band");
+                    }
+                    inside += 1;
+                }
+                // Bandmitte zwischen den Ziffern: immer weiß, dort stehen die Zahlen
+                if (196.0..=226.0).contains(&rho) && (17.0..=23.0).contains(&ang.abs()) {
+                    assert!(c == Colors::White, "{x}/{y}: {c:?} in der Bandmitte");
+                }
+                // Außenrand zwischen den Teilstrichen (die stehen alle 15°)
+                let between = ((ang.abs() + 7.5) % 15.0 - 7.5).abs() > 3.0;
+                if (222.0..=231.5).contains(&rho) && ang.abs() < 64.5 && between {
+                    if shading {
+                        assert!(level(c) >= 3, "{x}/{y}: {c:?} am Außenrand");
+                        rim += usize::from(rho > 231.0 && c == Colors::Gainsboro);
+                    } else {
+                        assert!(c == Colors::White, "{x}/{y}: {c:?} am Außenrand");
+                    }
+                }
+                // innerhalb und außerhalb des Bands sowie hinter den runden Enden: schwarz
+                let ring = (170.0..=239.0).contains(&rho);
+                if ring && (!(177.5..=234.5).contains(&rho) || ang.abs() > 74.0) {
+                    assert!(c == Colors::Black, "{x}/{y}: {c:?} neben dem Band");
+                    beyond += 1;
+                }
+            }
+        }
+        assert!(inside > 2_500 && beyond > 10_000, "{inside} / {beyond}");
+        if shading {
+            // Schatten innen und Kante außen sind wirklich da
+            assert!(shadow > 150 && rim > 100, "{shadow} / {rim}");
+            // von innen zur Bandmitte wird es nie dunkler
+            let a = 20.0f32.to_radians();
+            let mut last = 0;
+            for rho in 181..=200 {
+                let x = (240.0 + rho as f32 * a.sin()) as usize;
+                let y = (240.0 - rho as f32 * a.cos()) as usize;
+                let l = level(fb.px[y * W + x]);
+                assert!(l >= last && l > 0, "Stufe bei {rho}: {l} nach {last}");
+                last = l;
+            }
+            assert_eq!(last, 5);
+        }
+        // Runde Enden: Mitte der Kappe bei ±65° ist weiß, auch 20 Bildpunkte dahinter
+        for sgn in [-1.0f32, 1.0] {
+            for back in [0.0f32, 20.0] {
+                let a = (65.0f32 * sgn).to_radians();
+                let x = 240.0 + 206.0 * a.sin() + sgn * back * a.cos();
+                let y = 240.0 - 206.0 * a.cos() + back * a.sin().abs();
+                let c = fb.px[y as usize * W + x as usize];
+                assert!(c == Colors::White, "Kappe {sgn} {back}: {c:?}");
+            }
+        }
+    }
+}
+
+/// Die Schattierung ist ein Stufenregler: aus heißt flache Flächen, an bringt die Lichtseite am
+/// Kernpfeil, die Schattenseite am Zeiger und den Hof um den Zielkreis. Die Aussage des Bilds
+/// (Zahlen, Lage von Kern und Flugzeug) hängt nicht davon ab.
+#[test]
+fn schattierung_ist_nur_optik() {
+    let all = scenes();
+    let (_, adv) = all.iter().find(|(n, _)| *n == "04_kern_links").unwrap();
+    let (flat, lit) = (render_with(adv, false), render_with(adv, true));
+    let count = |fb: &Fb, c: Colors, y0: usize, y1: usize| {
+        (y0 * W..y1 * W).filter(|i| fb.px[*i] == c).count()
+    };
+    // Lichtseite des Pfeils (Draufsicht liegt zwischen den Zeilen 140 und 300)
+    let (a, b) = (
+        count(&flat, Colors::LightSkyBlue, 140, 300),
+        count(&lit, Colors::LightSkyBlue, 140, 300),
+    );
+    assert!(b > a + 40, "Lichtseite Pfeil: {a} -> {b}");
+    // Hof um den Zielkreis: dunkles Grau kommt dazu
+    let (a, b) = (
+        count(&flat, Colors::DimGray, 140, 300),
+        count(&lit, Colors::DimGray, 140, 300),
+    );
+    assert!(b > a + 300, "Hof: {a} -> {b}");
+    // Unterhalb der Draufsicht (Zahlen und Beschriftung) sind beide Bilder gleich
+    assert!(
+        flat.px[310 * W..] == lit.px[310 * W..],
+        "Textbereich verschieden"
+    );
+    // Die Dienstfarben des Pfeils bleiben
+    for c in [Colors::DodgerBlue, Colors::White] {
+        assert!(count(&lit, c, 140, 300) > 100, "{c:?} fehlt");
+    }
+}
+
+/// Die Skala gilt nach beiden Seiten: L und R stehen an der Nullmarke, im Kreisflug ist die
+/// abgewandte Seite grau. Die Soll-Zone liegt als Streifen am Innenrand auf der Kreisseite.
+#[test]
+fn skala_links_rechts_und_soll_zone() {
+    let gray = |fb: &Fb, right: bool| {
+        let mut n = 0;
+        for y in 0..240 {
+            for x in 0..W {
+                let (rho, ang) = polar(x, y);
+                let band = (182.0..=230.0).contains(&rho) && ang.abs() > 3.0;
+                n +=
+                    (band && (ang > 0.0) == right && fb.px[y * W + x] == Colors::DarkGray) as usize;
+            }
+        }
+        n
+    };
+    let right = render(&scene(40.0, 26.0, (0.0, 0.0), true, 0.9));
+    let left = render(&scene(-40.0, 26.0, (0.0, 0.0), true, 0.9));
+    // Die geglätteten Kanten der Teilstriche und der Marke ergeben einige graue Bildpunkte;
+    // graue Ziffern und der graue Buchstabe sind mehrere hundert.
+    assert!(gray(&right, false) > 400 && gray(&right, true) < 60);
+    assert!(gray(&left, true) > 400 && gray(&left, false) < 60);
+    let mut none = Advice::default();
+    none.status = Status::NotCircling;
+    let idle = render(&none);
+    assert!(gray(&idle, false) < 60 && gray(&idle, true) < 60);
+    // Buchstaben: ohne Kreisflug stehen beide schwarz neben der Nullmarke
+    let letter = |fb: &Fb, x0: usize| {
+        let mut n = 0;
+        for y in 20..62 {
+            for x in x0..x0 + 34 {
+                n += (fb.px[y * W + x] == Colors::Black) as usize;
+            }
+        }
+        n
+    };
+    assert!(letter(&idle, 190) > 40 && letter(&idle, 256) > 40);
+    assert!(letter(&right, 256) > 40 && letter(&right, 190) == 0);
+
+    // Soll-Zone: farbig nur im Streifen am Innenrand und nur zwischen den Grenzen
+    let adv = scene(40.0, 26.0, (0.0, 0.0), true, 0.9);
+    let (lo, hi) = (adv.band_lo.to_degrees(), adv.band_hi.to_degrees());
+    assert!(hi > lo + 2.0);
+    let mut n = 0;
+    for y in 0..240 {
+        for x in 0..W {
+            let (rho, ang) = polar(x, y);
+            let rgb = Rgb888::from(right.px[y * W + x]);
+            let colored = rgb.r() != rgb.g() || rgb.g() != rgb.b();
+            if colored && rho > 178.0 {
+                assert!(
+                    (179.5..=193.5).contains(&rho) && ang > lo - 1.0 && ang < hi + 1.0,
+                    "{x}/{y}: Farbe bei {rho} / {ang}°, Zone {lo}°–{hi}°"
+                );
+                n += 1;
+            }
+        }
+    }
+    assert!(n > 150, "{n}");
+}
+
+/// Ohne gültige Daten darf keine Zahl durchsickern, auch wenn im Datensatz welche stehen.
+#[test]
+fn ohne_daten_keine_zahl() {
+    let mut leak = scene(40.0, 26.0, (60.0, 30.0), true, 0.9);
+    for status in [
+        Status::NoData,
+        Status::NotCircling,
+        Status::Searching,
+        Status::NoPolar,
+    ] {
+        leak.status = status;
+        let mut clean = Advice::default();
+        clean.status = status;
+        clean.confidence = leak.confidence;
+        let (a, b) = (render(&leak), render(&clean));
+        assert!(
+            a.px == b.px,
+            "{status:?}: Bild hängt von ungültigen Zahlen ab"
+        );
+        // und es steht überhaupt etwas da (Fragezeichen und Grund)
+        assert!(a.px.iter().filter(|c| **c != Colors::Black).count() > 1500);
+    }
+    // Die drei Zustände sind unterscheidbar
+    let img = |s| {
+        let mut adv = Advice::default();
+        adv.status = s;
+        render(&adv).px
+    };
+    assert!(img(Status::NoData) != img(Status::NotCircling));
+    assert!(img(Status::NotCircling) != img(Status::Searching));
+    assert!(img(Status::Searching) != img(Status::NoPolar));
+    assert!(img(Status::NoData) != img(Status::NoPolar));
+}
+
+/// Unbekannter Aufwindradius: Richtung ja, aber Soll-Querneigung, Verlust und Band nicht.
+#[test]
+fn radius_unbekannt_ohne_band_und_ampel() {
+    let known = render(&scene(40.0, 26.0, (45.0, 35.0), true, 0.9));
+    let unknown = render(&scene(40.0, 26.0, (45.0, 35.0), false, 0.9));
+    let colored = |fb: &Fb| {
+        fb.px
+            .iter()
+            .filter(|c| {
+                let rgb = Rgb888::from(**c);
+                // Ampelfarben; das Blau des Kernpfeils zählt nicht
+                (rgb.r() != rgb.g() || rgb.g() != rgb.b()) && rgb.b() <= rgb.r()
+            })
+            .count()
+    };
+    assert!(colored(&known) > 100);
+    assert_eq!(colored(&unknown), 0);
+    // Die nur angenommenen Zahlen dürfen das Bild nicht beeinflussen
+    let mut other = scene(40.0, 26.0, (45.0, 35.0), false, 0.9);
+    other.bank_opt = 20.0 * DEG;
+    other.band_lo = 15.0 * DEG;
+    other.band_hi = 25.0 * DEG;
+    other.loss = 1.7;
+    assert!(render(&other).px == unknown.px);
+    other.r_known = true;
+    assert!(render(&other).px != known.px);
+}
+
+/// Rechtskreis: die Kreismitte liegt rechts, das Flugzeug sitzt also links auf dem Kreis.
+#[test]
+fn flugzeug_auf_der_richtigen_kreisseite() {
+    let count = |fb: &Fb, x0: usize| {
+        let mut n = 0;
+        for y in 206..=212 {
+            for x in x0 - 20..=x0 + 20 {
+                n += fb.lit(x, y) as usize;
+            }
+        }
+        n
+    };
+    let right = render(&scene(40.0, 26.0, (0.0, 0.0), true, 0.9));
+    let left = render(&scene(-40.0, 26.0, (0.0, 0.0), true, 0.9));
+    // Kreis: Mitte 240/212, Halbmesser 58. Die Tragfläche ist gut 50 Bildpunkte breit.
+    assert!(count(&right, 174) > 80 && count(&right, 306) < 40);
+    assert!(count(&left, 306) > 80 && count(&left, 174) < 40);
+}
+
+#[test]
+fn unsinnige_zahlen_zeichnen_ohne_absturz() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -1e30] {
+        let mut adv = scene(40.0, 26.0, (45.0, 35.0), true, 0.9);
+        adv.shift_m = bad;
+        adv.shift_bearing = bad;
+        adv.bank = bad;
+        adv.bank_opt = bad;
+        adv.band_lo = bad;
+        adv.band_hi = bad;
+        adv.radius = bad;
+        adv.r_thermal = bad;
+        adv.loss = bad;
+        adv.confidence = bad;
+        for status in [Status::Ok, Status::Searching] {
+            adv.status = status;
+            let fb = render(&adv);
+            assert!(fb.puts + fb.run_px < 400_000);
+        }
+    }
+}
+
+/// Bildfolge: ein Rechtskreis neben dem Kern, nach acht Sekunden verlagert der Pilot.
+#[test]
+fn bildfolge() {
+    let (tas, bank) = (26.0f32, 40.0 * DEG);
+    let radius = circle_radius(bank, tas);
+    let omega = tas / radius;
+    let core = (0.0f32, 0.0f32);
+    let mut last_shift = f32::MAX;
+    for i in 0..110 {
+        let t = i as f32 * 0.2;
+        let k = ((t - 8.0) / 6.0).clamp(0.0, 1.0);
+        let centre = (-75.0 * (1.0 - k), 45.0 * (1.0 - k));
+        let psi = omega * t;
+        let pos = (centre.0 - radius * psi.cos(), centre.1 + radius * psi.sin());
+        let msg = ThermalMsg {
+            w0: W0,
+            r: R,
+            confidence: 0.9,
+            valid: true,
+            circling: true,
+            r_known: true,
+            polar_from_display: true,
+            counter: (i % 16) as u8,
+            core_east: core.0 - pos.0,
+            core_north: core.1 - pos.1,
+        };
+        let mut rx = ThermalRx::default();
+        rx.receive(msg, i);
+        let adv = advise(
+            &rx,
+            i,
+            Some(&POLAR),
+            &FlightState {
+                roll: bank,
+                heading: psi,
+                tas,
+            },
+        );
+        assert_eq!(adv.status, Status::Ok);
+        // Die Verlagerung hängt nur von der Kreismitte ab, nicht davon, wo auf dem Kreis man ist
+        let expect = (centre.0 * centre.0 + centre.1 * centre.1).sqrt();
+        assert!(
+            (adv.shift_m - expect).abs() < 1.5,
+            "t={t}: {} / {expect}",
+            adv.shift_m
+        );
+        assert!(adv.shift_m <= last_shift + 1.5);
+        last_shift = adv.shift_m;
+        render(&adv).save(&format!("folge_{i:03}"));
+    }
+}
+
+/// Kleine Displays (240 und 227 Bildpunkte breit) mit ihren Geräteschriften:
+/// alle Szenen zeichnen fehlerfrei und bleiben im Quadrat `width × width`.
+#[test]
+fn kleine_displays() {
+    const BIG_V1: FontRenderer = FontRenderer::new::<fonts::u8g2_font_fub20_tf>();
+    // wie auf den Geräten mit kleinem Display: deren große und kleine Schrift
+    const VALUE: FontRenderer = FontRenderer::new::<fonts::u8g2_font_helvB14_tf>();
+    const LABEL: FontRenderer = FontRenderer::new::<fonts::u8g2_font_helvB08_tr>();
+    for width in [240usize, 227] {
+        for (name, adv) in scenes() {
+            let mut fb = Fb::new();
+            let look = Look {
+                main: &BIG_V1,
+                value: &VALUE,
+                label: &LABEL,
+                shading: true,
+            };
+            draw_advice(&mut fb, &adv, &look, width as u32).unwrap();
+            for y in 0..W {
+                for x in 0..W {
+                    assert!(
+                        !fb.lit(x, y) || (x < width && y < width),
+                        "{name} {width}: {x}/{y}"
+                    );
+                }
+            }
+            assert!(
+                fb.puts > 500 && fb.puts < 6_000 && fb.runs < 1_500,
+                "{name} {width}: {}",
+                fb.puts
+            );
+            if width == 240 {
+                fb.save(&format!("klein_{name}"));
+            }
+        }
+    }
+}
+
+/// Wiedergabe aufgezeichneter Sensor-Frames (1 Hz): `BC_ECHTFLUG` nennt eine CSV-Datei mit den
+/// Spalten `t_s,yaw_rad,roll_rad,tas_ms,…,can` (letzte Spalte: die 8 Byte des Frames 0x12c als
+/// Hex). Ohne die Variable tut der Test nichts. Geprüft wird, dass jede Zeile gezeichnet werden
+/// kann und nur endliche Zahlen entstehen; Bilder gehen nach `BC_BILDER`.
+#[test]
+fn echtflug_wiedergabe() {
+    let Ok(path) = std::env::var("BC_ECHTFLUG") else {
+        return;
+    };
+    let text = std::fs::read_to_string(&path).expect("Datei lesbar");
+    let mut rx = ThermalRx::default();
+    let mut counts = std::collections::BTreeMap::new();
+    for (i, line) in text.lines().skip(1).enumerate() {
+        let col: Vec<&str> = line.split(',').collect();
+        let num = |k: usize| col[k].parse::<f32>().expect("Zahl");
+        let hex = col[col.len() - 1];
+        let frame: Vec<u8> = (0..8)
+            .map(|k| u8::from_str_radix(&hex[2 * k..2 * k + 2], 16).expect("Hex"))
+            .collect();
+        // Zeit in 100-ms-Takten wie im Gerät
+        let tick = (num(0) * 10.0) as u32 + 1000;
+        rx.receive(ThermalMsg::decode(&frame).expect("Frame"), tick);
+        let adv = advise(
+            &rx,
+            tick,
+            Some(&POLAR),
+            &FlightState {
+                heading: num(1),
+                roll: num(2),
+                tas: num(3),
+            },
+        );
+        for v in [
+            adv.shift_m,
+            adv.shift_bearing,
+            adv.bank,
+            adv.loss,
+            adv.radius,
+        ] {
+            assert!(v.is_finite(), "Zeile {i}: {adv:?}");
+        }
+        let fb = render(&adv);
+        fb.save(&format!("echt_{:05}", num(0) as u32));
+        let key = format!("{:?} r_known={}", adv.status, adv.r_known);
+        *counts.entry(key).or_insert(0u32) += 1;
+    }
+    println!("Echtflug {path}: {counts:?}");
+}

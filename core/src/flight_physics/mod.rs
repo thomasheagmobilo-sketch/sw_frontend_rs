@@ -1,5 +1,6 @@
 mod airspeed;
 mod athmodphere;
+pub mod best_climb;
 mod polar;
 pub mod polar_store;
 #[rustfmt::skip]

@@ -17,6 +17,7 @@ use crate::{
 use embedded_graphics::prelude::AngleUnit;
 
 use super::CanConfigId;
+use crate::flight_physics::best_climb::ThermalMsg;
 
 impl CoreController {
     pub fn read_can_frame(&mut self, cm: &mut CoreModel, frame: &Frame) {
@@ -383,6 +384,11 @@ impl CoreController {
                 }
                 if let Some(average_climb_rate) = rdr.pop_f32() {
                     cm.sensor.average_climb_rate = average_climb_rate.m_s();
+                }
+            }
+            sensor::THERMAL => {
+                if let Some(msg) = ThermalMsg::decode(frame.can_frame.data()) {
+                    cm.sensor.thermal.receive(msg, cm.control.alive_ticks);
                 }
             }
             sensor::WIND_DIR_SPEED => {

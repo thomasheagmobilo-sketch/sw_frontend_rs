@@ -53,6 +53,8 @@ pub enum CanConfigId {
     WaterBallastFraction = 10,
     #[default]
     Ignore = 11,
+    /// Kreisflugpolare für die Thermikschätzung des Sensors: u16 v_ms·100, s_min·1000, a·10⁶
+    CirclingPolar = 0x10,
 
     SensTiltRoll = 0x2000,
     SensTiltPitch = 0x2001,
@@ -123,6 +125,7 @@ pub mod sensor {
     pub const SLIP_PITCH_ANGLE: u16 = 8;    // f32 slip_angle, f32 pitch_angle
     pub const UBATT_CIRCLE_MODE: u16 = 9;   // f32 supply_voltage, u8 circle_mode
     pub const SYSTEM_STATE_GIT_TAG: u16 = 0x0a; // u32 system_state, git_tag
+    pub const THERMAL: u16 = 0x0c;          // u8 w0, R, confidence, flags, i16 core east, north
     pub const CONFIG_VALUE: u16 = 0x0f;     // u32 config_id, f32 value
 }
 

@@ -1,3 +1,4 @@
+use super::best_climb::CirclePolar;
 use crate::flight_physics::{polar_store::BasicGliderData, AirSpeed};
 use crate::system_of_units::{Density, Float, FloatToMass, Mass, Speed};
 use crate::FloatToSpeed;
@@ -5,6 +6,12 @@ use crate::FloatToSpeed;
 #[allow(unused_imports)]
 use micromath::F32Ext;
 use num::clamp;
+
+/// Angenommener Höchstauftriebsbeiwert für die Schätzung der Überziehgeschwindigkeit.
+///
+/// Bewusst niedrig gewählt: Die Schätzung liegt damit eher über dem Handbuchwert, die Warnung
+/// kommt eher zu früh als zu spät. Sie ersetzt keine Überziehwarnung.
+pub const CL_MAX_ASSUMED: Float = 1.5;
 
 #[derive(Clone, Debug)]
 pub struct PolarKoefs {
@@ -83,6 +90,7 @@ pub struct Polar {
     density_ratio: Float, // -
     curr: PolarKoefs,     // current koefs
     refer: PolarKoefs,    // reference coefs
+    v_stall: Float,       // m/s TAS, aus der Flächenbelastung geschätzt
 }
 
 impl Default for Polar {
@@ -108,6 +116,7 @@ impl Default for Polar {
             },
             max_speed: 0.0,
             density_ratio: 1.0,
+            v_stall: 0.0,
         }
     }
 }
@@ -170,6 +179,15 @@ impl Polar {
         self.curr.v_ld_max = self.refer.v_ld_max * ratio;
         self.curr.si_ld_max = self.refer.si_ld_max * ratio;
         self.curr.weight = weight;
+
+        // Die Polare kennt keine Überziehgeschwindigkeit, ihr `v_min` ist der Scheitel der
+        // Näherungsparabel. Für Best Climb wird sie aus der Flächenbelastung geschätzt.
+        let wing_area = glider_data.basic_glider_data.wing_area;
+        self.v_stall = if wing_area > 1.0 && weight > 0.0 {
+            (2.0 * weight * 9.80665 / (density.to_kg_m3() * wing_area * CL_MAX_ASSUMED)).sqrt()
+        } else {
+            0.0
+        };
     }
 
     /// Returns the measured sinkrate - polar sink rate
@@ -220,6 +238,30 @@ impl Polar {
         let stf = if val > 0.0 { val.sqrt() } else { 0.0 };
         let stf = self.clamp_speed(stf);
         self.airspeed_from_tas(stf)
+    }
+
+    /// Liefert die Polare in der Form, die Best Climb für den Kreisflug braucht
+    ///
+    /// Die quadratische Näherung `a·v² + b·v + c` wird in Scheitelform umgeschrieben. Ohne geladene
+    /// Polare gibt es `None`.
+    ///
+    /// Der Scheitel der Parabel liegt bei vielen Mustern unterhalb der Überziehgeschwindigkeit
+    /// (im Polarenspeicher bei 26 von 168). Deshalb gehört die geschätzte Überziehgeschwindigkeit
+    /// dazu; Best Climb rechnet nie mit einer langsameren Fahrt.
+    pub fn circle_polar(&self) -> Option<CirclePolar> {
+        let a = self.curr.a;
+        if !a.is_finite() || a == 0.0 {
+            return None;
+        }
+        let v_ms = -self.curr.b / (2.0 * a);
+        let s_min = (self.curr.c - self.curr.b * self.curr.b / (4.0 * a)).abs();
+        let polar = CirclePolar {
+            v_ms,
+            s_min,
+            a: a.abs(),
+            v_stall: self.v_stall,
+        };
+        polar.is_plausible().then_some(polar)
     }
 
     /// Returns the current possible minimum speed
@@ -557,5 +599,42 @@ mod tests {
             polar.speed_to_fly(0.0.m_s(), 0.0.m_s()).tas().to_km_h(),
             100.2
         );
+    }
+
+    /// Die Scheitelform für Best Climb muss dieselbe Kurve beschreiben wie `sink_rate`
+    #[test]
+    fn test_circle_polar_same_curve() {
+        for basic in [LS3_GLIDER_DATA, AS33_GLIDER_DATA] {
+            let glider_data = GliderData {
+                basic_glider_data: basic,
+                ..Default::default()
+            };
+            let mut polar = Polar::default();
+            polar.recalc_glider(&glider_data);
+            polar.recalc(&glider_data, Density::AT_NN());
+            let cp = polar.circle_polar().expect("Polare geladen");
+            // Überziehgeschwindigkeit aus der Flächenbelastung, von Hand: √(2·m·g/(ρ·S·1,5))
+            let weight = basic.empty_mass + 90.0; // Leermasse + Pilot, kein Wasser
+            let hand = (2.0 * weight * 9.80665 / (1.225 * basic.wing_area * 1.5)).sqrt();
+            assert!((cp.v_stall - hand).abs() < 0.05, "{} / {hand}", cp.v_stall);
+            assert!(cp.v_stall > 17.0 && cp.v_stall < 23.0);
+            for kmh in [90.0_f32, 110.0, 140.0, 180.0] {
+                let v = kmh / 3.6;
+                let direct = -polar
+                    .sink_rate(AirSpeed::from_tas_at_nn(kmh.km_h()))
+                    .to_m_s();
+                let vertex = cp.s_min + cp.a * (v - cp.v_ms) * (v - cp.v_ms);
+                assert!((direct - vertex).abs() < 1.0e-4, "{kmh}: {direct} {vertex}");
+            }
+            // geringstes Sinken liegt wirklich bei v_ms
+            let at = |v: f32| {
+                -polar
+                    .sink_rate(AirSpeed::from_tas_at_nn((v * 3.6).km_h()))
+                    .to_m_s()
+            };
+            assert!(at(cp.v_ms) <= at(cp.v_ms + 1.0) && at(cp.v_ms) <= at(cp.v_ms - 0.5) + 1.0e-6);
+        }
+        // ohne geladene Polare keine Zahlen
+        assert!(Polar::default().circle_polar().is_none());
     }
 }

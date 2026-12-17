@@ -1,5 +1,6 @@
 use embedded_graphics::draw_target::DrawTarget;
 
+pub mod best_climb;
 pub mod editor;
 pub mod fw_update;
 pub(crate) mod thermal_data;
@@ -16,8 +17,8 @@ use crate::{
     model::{BaseDisplay, CoreModel, Overlay1Display, Overlay2Display, OverlayMode},
     utils::Colors,
     view::{
-        device_info::DeviceInfo, editor::Edit, fw_update::SwUpdate, horizon::Horizon,
-        info::InfoView, menu::MenuView, vario::Vario,
+        best_climb::BestClimb, device_info::DeviceInfo, editor::Edit, fw_update::SwUpdate,
+        horizon::Horizon, info::InfoView, menu::MenuView, vario::Vario,
     },
     CoreError, DrawImage,
 };
@@ -34,6 +35,7 @@ pub const FRAME_RATE: u32 = 20;
 enum BaseView {
     Vario(Vario),
     Horizon(Horizon),
+    BestClimb(BestClimb),
     DeviceInfo(DeviceInfo),
 }
 
@@ -98,6 +100,7 @@ where
 
             self.base_view = match cm.config.base_display {
                 BaseDisplay::Horizon => BaseView::Horizon(Horizon::new()),
+                BaseDisplay::BestClimb => BaseView::BestClimb(BestClimb::new()),
                 BaseDisplay::DeviceInfo => BaseView::DeviceInfo(DeviceInfo::new()),
                 _ => BaseView::Vario(Vario::new()),
             };
@@ -131,6 +134,7 @@ where
                     vario.draw(&mut self.display, &self.core_model, &self.core_model_1s)?
                 }
                 BaseView::Horizon(horizon) => horizon.draw(&mut self.display, &self.core_model)?,
+                BaseView::BestClimb(view) => view.draw(&mut self.display, &self.core_model)?,
                 BaseView::DeviceInfo(device_info) => {
                     device_info.draw(&mut self.display, &self.core_model, &self.core_model_1s)?
                 }

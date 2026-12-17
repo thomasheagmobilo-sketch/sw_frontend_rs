@@ -21,10 +21,12 @@ pub enum BaseDisplay {
     Vario,
     Horizon,
     DeviceInfo,
+    BestClimb,
 }
 
 pub const DEVICE_INFO: &str = "Device Info";
 pub const HORIZON: &str = "Horizon";
+pub const BEST_CLIMB: &str = "Best Climb";
 #[allow(unused)]
 pub const VARIO: &str = "Vario";
 
@@ -33,6 +35,7 @@ impl From<&str> for BaseDisplay {
         match value {
             HORIZON => BaseDisplay::Horizon,
             DEVICE_INFO => BaseDisplay::DeviceInfo,
+            BEST_CLIMB => BaseDisplay::BestClimb,
             _ => BaseDisplay::Vario,
         }
     }

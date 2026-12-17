@@ -201,8 +201,9 @@ pub fn key_action(key_event: &mut KeyEvent, cm: &mut CoreModel, cc: &mut CoreCon
             KeyEvent::BtnEncPlusRotary2Left => {
                 let display_active = match cm.config.base_display {
                     BaseDisplay::Horizon => BaseDisplay::Vario,
-                    BaseDisplay::DeviceInfo => BaseDisplay::Horizon,
-                    _ => BaseDisplay::DeviceInfo,
+                    BaseDisplay::BestClimb => BaseDisplay::Horizon,
+                    BaseDisplay::DeviceInfo => BaseDisplay::BestClimb,
+                    BaseDisplay::Vario => BaseDisplay::DeviceInfo,
                 };
                 persist::persist_set(
                     cc,
@@ -214,9 +215,10 @@ pub fn key_action(key_event: &mut KeyEvent, cm: &mut CoreModel, cc: &mut CoreCon
             }
             KeyEvent::BtnEncPlusRotary2Right => {
                 let display_active = match cm.config.base_display {
-                    BaseDisplay::Horizon => BaseDisplay::DeviceInfo,
+                    BaseDisplay::Horizon => BaseDisplay::BestClimb,
+                    BaseDisplay::BestClimb => BaseDisplay::DeviceInfo,
                     BaseDisplay::DeviceInfo => BaseDisplay::Vario,
-                    _ => BaseDisplay::Horizon,
+                    BaseDisplay::Vario => BaseDisplay::Horizon,
                 };
                 persist::persist_set(
                     cc,

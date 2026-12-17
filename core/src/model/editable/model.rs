@@ -6,9 +6,9 @@ use crate::{
     get_snd_spreading_factor, menu,
     model::{
         config::{
-            UnitHeight, UnitHorizontalSpeed, UnitVerticalSpeed, ALWAYS_CONTINOUS, CONT_LOWER_MC,
-            CONT_NOT_CONTINUOUS, DEVICE_INFO, HORIZON, UNIT_FEET, UNIT_FPM, UNIT_KMPH, UNIT_KNOTS,
-            UNIT_METER, UNIT_MPH, UNIT_MPS, VARIO,
+            UnitHeight, UnitHorizontalSpeed, UnitVerticalSpeed, ALWAYS_CONTINOUS, BEST_CLIMB,
+            CONT_LOWER_MC, CONT_NOT_CONTINUOUS, DEVICE_INFO, HORIZON, UNIT_FEET, UNIT_FPM,
+            UNIT_KMPH, UNIT_KNOTS, UNIT_METER, UNIT_MPH, UNIT_MPS, VARIO,
         },
         control::{
             DATA_SOURCE_FRONTEND, DATA_SOURCE_SENSORBOX, VARIO_NETTO_MODE_NETTO,
@@ -283,13 +283,14 @@ impl EditableFuncs for Display {
         match cm.config.base_display {
             BaseDisplay::Horizon => Content::Enum(TString::<16>::from_str(HORIZON)),
             BaseDisplay::DeviceInfo => Content::Enum(TString::<16>::from_str(DEVICE_INFO)),
+            BaseDisplay::BestClimb => Content::Enum(TString::<16>::from_str(BEST_CLIMB)),
             _ => Content::Enum(TString::<16>::from_str(VARIO)),
         }
     }
 
     fn params(_cm: &CoreModel) -> Params {
         Params::Enum(EnumParams {
-            variants: [VARIO, HORIZON, DEVICE_INFO, "", ""],
+            variants: [VARIO, HORIZON, BEST_CLIMB, DEVICE_INFO, ""],
         })
     }
 

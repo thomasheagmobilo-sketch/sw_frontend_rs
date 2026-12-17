@@ -38,6 +38,7 @@ use crate::{
     basic_config::{CONTROLLER_TICK_RATE, MAX_TX_FRAMES},
     common::PTxFrames,
     flight_physics::Polar,
+    model::BaseDisplay,
     model::{
         CirclingDirection, DataSource, Overlay1Display, OverlayMode, TypeOfInfo, VarioModeControl,
     },
@@ -206,6 +207,10 @@ impl CoreController {
             core_model.sensor.turn_rate.to_rad_s(),
             core_model.control.circling_direction,
         );
+
+        if core_model.config.base_display == BaseDisplay::BestClimb {
+            best_climb_advice(core_model, &self.polar);
+        }
 
         if core_model.control.vario_mode == VarioMode::Vario {
             self.av2_climb_rate.tick(core_model.sensor.climb_rate);

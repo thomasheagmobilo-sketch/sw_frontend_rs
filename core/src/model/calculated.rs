@@ -1,3 +1,4 @@
+use crate::flight_physics::best_climb::Advice;
 use crate::{
     controller::SoundParams,
     system_of_units::{FloatToLength, FloatToSpeed, Length, Speed},
@@ -7,6 +8,8 @@ use crate::{
 /// Metastructure for calculated or set values
 #[derive(Copy, Clone)]
 pub struct Calculated {
+    /// Empfehlung für das Kreisen in der Thermik
+    pub best_climb: Advice,
     pub circle_hysteresis: i8,
     pub speed_to_fly: AirSpeed,
     pub av_speed_to_fly: Speed, // ref. IAS
@@ -30,6 +33,7 @@ impl Default for Calculated {
     #[allow(unused)]
     fn default() -> Self {
         Calculated {
+            best_climb: Advice::default(),
             circle_hysteresis: 0,
             speed_to_fly: AirSpeed::from_tas_at_nn(100.0.km_h()),
             av_speed_to_fly: Speed::from_km_h(0.0),
