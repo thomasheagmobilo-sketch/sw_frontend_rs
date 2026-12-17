@@ -449,3 +449,75 @@ fn bilder_der_varianten() {
     .unwrap();
     strip.save("streifen_c");
 }
+
+/// Sensor mit alter Firmware (sendet nie 0x12c) oder Sensor, der verstummt: das Display rechnet
+/// und zeichnet weiter, zeigt aber keine Empfehlung. `feed_ms` = so lange kommen Thermikdaten.
+fn old_sensor(case: usize, feed_ms: u32) -> (Status, bool, Fb) {
+    let mut cm = circling_model();
+    let (mut cc, _c_idle, _p_pers, _c_tx) = match case {
+        0 => {
+            cm.config.center_circling = CenterView::BestClimb;
+            controller!(&mut cm)
+        }
+        1 => {
+            cm.config.base_display = BaseDisplay::BestClimb;
+            controller!(&mut cm)
+        }
+        _ => {
+            cm.config.center_circling = CenterView::BestClimb;
+            controller!(&mut cm)
+        }
+    };
+    let roll = 40.0 * DEG;
+    let mut was_ok = false;
+    for ms in 1..=20_000u32 {
+        if ms % 100 == 0 {
+            cm.sensor.euler_roll = roll.rad();
+            cm.sensor.euler_yaw = ((ms as f32 * 0.018) % 360.0).deg();
+            // ohne Drehrate schaltet der Controller nach wenigen Sekunden auf Geradeausflug
+            cm.sensor.turn_rate = 0.3.rad_s();
+            if ms <= feed_ms {
+                let tick = cm.control.alive_ticks;
+                cm.sensor
+                    .thermal
+                    .receive(msg(roll, 26.0, (40.0, 30.0), (ms / 100) as u8), tick);
+            }
+        }
+        cc.tick_1ms(ms as u16, &mut cm);
+        was_ok |= cm.calculated.best_climb.status == Status::Ok;
+        if ms % 500 == 0 {
+            draw(&mut cm);
+        }
+    }
+    assert!(
+        cm.control.fly_mode == FlyMode::Circling,
+        "Kreisflug ging verloren, Probe taugt nicht"
+    );
+    (cm.calculated.best_climb.status, was_ok, draw(&mut cm))
+}
+
+#[test]
+fn alter_sensor_zeigt_keine_daten() {
+    let none = page(CenterView::None, &Advice::default());
+    for case in [0usize, 1] {
+        let (status, was_ok, fb) = old_sensor(case, 0);
+        assert!(status == Status::NoData && !was_ok, "Fall {case}");
+        assert!(fb.px.iter().filter(|c| **c != Colors::Black).count() > 3_000);
+        if case == 0 {
+            fb.save("alter_sensor_mitte");
+            // in der Mitte steht nichts Weißes: kein Zeiger, keine Ziffer
+            let white = (0..W * W)
+                .filter(|&i| {
+                    dist(i) < 101.0 && fb.px[i] == Colors::White && none.px[i] != Colors::White
+                })
+                .count();
+            assert_eq!(white, 0);
+        } else {
+            fb.save("alter_sensor_seite");
+        }
+    }
+    // Sensor verstummt nach 8 s: die Empfehlung war da und ist am Ende wieder weg
+    let (status, was_ok, _) = old_sensor(2, 8_000);
+    assert!(was_ok, "Empfehlung kam nie, Probe taugt nicht");
+    assert!(status == Status::NoData, "Empfehlung bleibt stehen");
+}
