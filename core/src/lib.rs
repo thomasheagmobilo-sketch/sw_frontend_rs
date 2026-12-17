@@ -37,6 +37,7 @@ pub use model::{
 };
 pub use view::best_climb::{draw_advice, draw_compact, shade, Look, Tone};
 pub use view::viewable::centerview::{CenterType, CenterView};
+pub use view::viewable::vario_infoview::LineView;
 pub use view::{CoreView, FRAME_RATE};
 
 // Some helper functionality

@@ -98,6 +98,9 @@ fn sim_vergleich() {
     let end = frames.last().unwrap().0 + LEAD_MS;
     let mut next = 0;
     let mut polar_frames = 0;
+    let mut last_shown: Option<[(i32, i32); 5]> = None;
+    let mut switches = [(0u32, 0u32); 5];
+    let mut ok_samples = 0u32;
     // Der Simulator zeichnet etwa alle 30 ms; die Vario-Nadel läuft über diese Aufrufe nach
     let mut view = CoreView::new(Screen::<480, 480>::new(), &cm);
     for ms in 1..=end {
@@ -106,6 +109,42 @@ fn sim_vergleich() {
             next += 1;
         }
         cc.tick_1ms(ms as u16, &mut cm);
+        if ms % 100 == 0 {
+            // Was die Anzeige schaltet: ohne Schaltabstand (aus den Messwerten) und wie gezeigt
+            let a = cm.calculated.best_climb;
+            let raw_level = if !a.r_known {
+                Level::Unknown
+            } else if a.loss < LOSS_GREEN {
+                Level::Green
+            } else if a.loss < LOSS_YELLOW {
+                Level::Yellow
+            } else {
+                Level::Red
+            };
+            let raw_shift = a.shift_m >= SHIFT_MIN_M;
+            let now = [
+                (raw_level as i32, a.level as i32),
+                (raw_shift as i32, a.has_shift as i32),
+                (
+                    (raw_shift && a.shift_bearing.abs() < SHIFT_NOW_HALF_WIDTH) as i32,
+                    a.shift_now as i32,
+                ),
+                ((a.bank_opt / DEG + 0.5) as i32, a.bank_opt_deg as i32),
+                ((a.loss * 10.0 + 0.5) as i32, a.loss_dm as i32),
+            ];
+            if a.status == Status::Ok {
+                ok_samples += 1;
+                if let Some(last) = last_shown {
+                    for k in 0..5 {
+                        switches[k].0 += (now[k].0 != last[k].0) as u32;
+                        switches[k].1 += (now[k].1 != last[k].1) as u32;
+                    }
+                }
+                last_shown = Some(now);
+            } else {
+                last_shown = None;
+            }
+        }
         if ms % 30 == 0 {
             view.prepare(&mut cm);
             view.draw().unwrap();
@@ -124,6 +163,15 @@ fn sim_vergleich() {
         }
     }
     let adv = cm.calculated.best_climb;
+    println!(
+        "wechsel in {:.0} s Empfehlung (roh/gezeigt): ampel {:?} pfeil {:?} jetzt {:?} soll {:?} verlust {:?}",
+        ok_samples as f32 / 10.0,
+        switches[0],
+        switches[1],
+        switches[2],
+        switches[3],
+        switches[4]
+    );
     let polar = cc.polar.circle_polar();
     println!("polare {polar:?} gesendet {polar_frames}");
     println!(

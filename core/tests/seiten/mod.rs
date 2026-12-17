@@ -70,8 +70,37 @@ impl<const WD: usize, const HT: usize> DrawImage for Screen<WD, HT> {
     }
 }
 
+/// Takte (100 ms) seit dem Einschalten im Flug. In den ersten 70 Takten zeigt die Vario-Seite
+/// oben die Programmversion, danach das eingestellte Feld Info 1.
+pub const FLIGHT_TICKS: u32 = 100;
+
+/// Alle Felder, die sich für Info 1 einstellen lassen
+pub const INFO1: [LineView; 19] = [
+    LineView::None,
+    LineView::AverageClimbRate,
+    LineView::BankAngle,
+    LineView::BatteryVoltage,
+    LineView::CircleDiameter,
+    LineView::CircleMaxMin,
+    LineView::DriftAngle,
+    LineView::EquivalentAirspeed,
+    LineView::FlightLevel,
+    LineView::GLoad,
+    LineView::Heading,
+    LineView::IndicatedAirSpeed,
+    LineView::PitchAngle,
+    LineView::SlipAngle,
+    LineView::SpeedToFly,
+    LineView::ThermalGain,
+    LineView::TrueAirSpeed,
+    LineView::TrueCourse,
+    LineView::UtcTime,
+];
+
+/// Modell im Flug (nach der Startanzeige), Kreisflug rechts
 pub fn circling_model_of(device: &'static DeviceConst) -> CoreModel {
     let mut cm = CoreModel::new(device, 0x1234_5678);
+    cm.control.alive_ticks = FLIGHT_TICKS;
     cm.control.fly_mode = FlyMode::Circling;
     cm.sensor.climb_rate = 2.2.m_s();
     cm.sensor.average_climb_rate = 1.8.m_s();
@@ -163,44 +192,86 @@ pub fn scenes() -> Vec<(&'static str, Advice)> {
     ]
 }
 
+fn plain(device: &'static DeviceConst, adv: &Advice) -> CoreModel {
+    let mut cm = circling_model_of(device);
+    cm.config.center_circling = CenterView::None;
+    if adv.status == Status::Ok {
+        cm.sensor.euler_roll = adv.bank.rad();
+        if !adv.turn_right {
+            cm.control.circling_direction = CirclingDirection::Left;
+        }
+    }
+    cm
+}
+
 /// Die Mitte „Best Climb“ auf einem Gerät: im Maßstab seiner Vario-Skala, ohne etwas zu
-/// überdecken, was die Vario-Seite ohne Mitte zeigt
+/// überdecken, was die Vario-Seite ohne Mitte zeigt. Geprüft im Flug mit jedem Feld, das sich
+/// für Info 1 einstellen lässt, und in der Startanzeige (Programmversion statt Info 1).
 pub fn check_small<const WD: usize, const HT: usize>(device: &'static DeviceConst, tag: &str) {
     let center = device.sizes.display.center;
     let reach = 101.0 * center.y as f32 / 240.0 + 1.0;
-    for (name, adv) in scenes() {
-        let mut pages = Vec::new();
-        for view in [CenterView::None, CenterView::BestClimb] {
-            let mut cm = circling_model_of(device);
-            cm.config.center_circling = view;
-            cm.calculated.best_climb = adv;
-            if adv.status == Status::Ok {
-                cm.sensor.euler_roll = adv.bank.rad();
-                if !adv.turn_right {
-                    cm.control.circling_direction = CirclingDirection::Left;
+    // Flug ohne Info 1 zuerst: diese Seiten sind der Vergleich für alles, was oben steht
+    let mut cases: Vec<(u32, LineView, &str)> =
+        INFO1.iter().map(|v| (FLIGHT_TICKS, *v, "")).collect();
+    cases.push((0, LineView::None, "_start"));
+    let mut info1_pixels = 0;
+    let mut empty: Vec<Vec<Colors>> = Vec::new();
+    for (ticks, info1, suffix) in cases {
+        let field = INFO1.iter().position(|v| *v == info1).unwrap();
+        for (k, (name, adv)) in scenes().into_iter().enumerate() {
+            let mut pages = Vec::new();
+            for view in [CenterView::None, CenterView::BestClimb] {
+                let mut cm = circling_model_of(device);
+                cm.control.alive_ticks = ticks;
+                cm.config.info1_vario = info1;
+                cm.config.center_circling = view;
+                cm.calculated.best_climb = adv;
+                if adv.status == Status::Ok {
+                    cm.sensor.euler_roll = adv.bank.rad();
+                    if !adv.turn_right {
+                        cm.control.circling_direction = CirclingDirection::Left;
+                    }
+                }
+                pages.push(draw_on::<WD, HT>(&mut cm));
+            }
+            if info1 == LineView::None {
+                pages[1].save(&format!("{tag}_{name}{suffix}"));
+            } else if info1 == LineView::FlightLevel {
+                pages[1].save(&format!("{tag}_{name}_info1"));
+            }
+            // Was oben steht (Version oder Info 1): Unterschied zur Seite im Flug ohne Info 1
+            if info1 == LineView::None && ticks != 0 {
+                empty.push(draw_on::<WD, HT>(&mut plain(device, &adv)).px);
+            }
+            let top = (0..WD * HT)
+                .filter(|i| pages[0].px[*i] != empty[k][*i])
+                .count();
+            if ticks == 0 {
+                assert!(top > 100, "{tag} {name}: Startanzeige ohne Version ({top})");
+            } else if info1 != LineView::None {
+                info1_pixels += top;
+            }
+            let mut changed = 0;
+            for i in 0..WD * HT {
+                if pages[0].px[i] != pages[1].px[i] {
+                    changed += 1;
+                    let (dx, dy) = (
+                        (i % WD) as f32 - center.x as f32,
+                        (i / WD) as f32 - center.y as f32,
+                    );
+                    assert!(
+                        (dx * dx + dy * dy).sqrt() < reach,
+                        "{tag} {name} Info 1 Nr. {field}: {i} außerhalb"
+                    );
+                    assert!(
+                        pages[0].px[i] == Colors::Black,
+                        "{tag} {name} Info 1 Nr. {field} Takt {ticks}: {i} überdeckt"
+                    );
                 }
             }
-            pages.push(draw_on::<WD, HT>(&mut cm));
+            assert!(changed > 400, "{tag} {name}: Mitte fehlt ({changed})");
         }
-        pages[1].save(&format!("{tag}_{name}"));
-        let mut changed = 0;
-        for i in 0..WD * HT {
-            if pages[0].px[i] != pages[1].px[i] {
-                changed += 1;
-                let (dx, dy) = (
-                    (i % WD) as f32 - center.x as f32,
-                    (i / WD) as f32 - center.y as f32,
-                );
-                assert!(
-                    (dx * dx + dy * dy).sqrt() < reach,
-                    "{tag} {name}: {i} außerhalb"
-                );
-                assert!(
-                    pages[0].px[i] == Colors::Black,
-                    "{tag} {name}: {i} überdeckt"
-                );
-            }
-        }
-        assert!(changed > 400, "{tag} {name}: Mitte fehlt ({changed})");
     }
+    // Die Probe wäre blind, wenn die Felder nichts zeichneten
+    assert!(info1_pixels > 10_000, "{tag}: Info 1 leer ({info1_pixels})");
 }

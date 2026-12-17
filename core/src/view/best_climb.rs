@@ -16,9 +16,7 @@
 //! skaliert. Winkel laufen im Uhrzeigersinn ab „oben“.
 
 use crate::{
-    flight_physics::best_climb::{
-        clampf, sqrt, tan, Advice, Level, Status, CONFIDENCE_MIN, DEG, SHIFT_MIN_M,
-    },
+    flight_physics::best_climb::{clampf, sqrt, tan, Advice, Level, Status, CONFIDENCE_MIN, DEG},
     model::CoreModel,
     utils::Colors,
     CoreError, DrawImage,
@@ -1006,7 +1004,7 @@ where
         F32Ext::sin(adv.shift_bearing),
         F32Ext::cos(adv.shift_bearing),
     );
-    let has_shift = adv.shift_m >= SHIFT_MIN_M && k.is_finite() && sb.is_finite();
+    let has_shift = adv.has_shift && k.is_finite() && sb.is_finite();
     let k = if has_shift { k } else { 0.0 };
     let (kx, ky) = if has_shift {
         (c + k * sb, cy - k * cb)
@@ -1115,7 +1113,7 @@ where
         Colors::DarkGray,
     )?;
     if adv.r_known {
-        let s = fmt_num(&mut buf, (adv.bank_opt / DEG + 0.5) as i32, false, None);
+        let s = fmt_num(&mut buf, adv.bank_opt_deg as i32, false, None);
         let right = text(cv.raw()?, look.value, s, lx, value_y, Colors::White)?;
         let top = value_y - look.value.get_ascent() as f32;
         let rd = (3.2 * u).max(1.8);
@@ -1128,7 +1126,7 @@ where
             TAU,
             Tone::White,
         )?;
-        let s = fmt_num(&mut buf, (adv.loss * 10.0 + 0.5) as i32, true, None);
+        let s = fmt_num(&mut buf, adv.loss_dm as i32, true, None);
         text(
             cv.raw()?,
             look.value,
@@ -1137,27 +1135,41 @@ where
             value_y,
             level_color(adv.level),
         )?;
-        // Ampel zusätzlich als Form: Scheibe gut, Ring mäßig, Dreieck schlecht
         let (sy, sr) = (value_y + 15.0 * u, (5.5 * u).max(3.0));
-        let tone = level_tone(adv.level);
-        match adv.level {
-            Level::Green => cv.disc(rx, sy, sr, tone)?,
-            Level::Yellow => cv.arc(rx, sy, sr, (1.6 * u).max(0.8), 0.0, TAU, tone)?,
-            Level::Red => cv.triangle(
-                [
-                    (rx, sy - sr * 1.1),
-                    (rx + sr * 1.2, sy + sr * 0.9),
-                    (rx - sr * 1.2, sy + sr * 0.9),
-                ],
-                tone,
-            )?,
-            Level::Unknown => (),
-        }
+        level_mark(&mut cv, adv.level, rx, sy, sr, u)?;
     } else {
         text(cv.raw()?, look.value, "?", lx, value_y, Colors::Gray)?;
         text(cv.raw()?, look.value, "?", rx, value_y, Colors::Gray)?;
     }
     Ok(())
+}
+
+/// Ampel zusätzlich als Form, lesbar ohne Farbensehen: Scheibe gut, Ring mäßig, Dreieck schlecht
+fn level_mark<D>(
+    cv: &mut Canvas<D>,
+    level: Level,
+    x: f32,
+    y: f32,
+    r: f32,
+    u: f32,
+) -> Result<(), CoreError>
+where
+    D: DrawTarget<Color = Colors, Error = CoreError>,
+{
+    let tone = level_tone(level);
+    match level {
+        Level::Green => cv.disc(x, y, r, tone),
+        Level::Yellow => cv.arc(x, y, r, (1.6 * u).max(0.8), 0.0, TAU, tone),
+        Level::Red => cv.triangle(
+            [
+                (x, y - r * 1.1),
+                (x + r * 1.2, y + r * 0.9),
+                (x - r * 1.2, y + r * 0.9),
+            ],
+            tone,
+        ),
+        Level::Unknown => Ok(()),
+    }
 }
 
 /// Kernpfeil: gefüllt in der Larus-Pfeilfarbe, weißer Rand, schwarzer Saum gegen die Kreise
@@ -1457,7 +1469,7 @@ where
         F32Ext::sin(adv.shift_bearing),
         F32Ext::cos(adv.shift_bearing),
     );
-    let has_shift = adv.shift_m >= SHIFT_MIN_M && k.is_finite() && sb.is_finite();
+    let has_shift = adv.has_shift && k.is_finite() && sb.is_finite();
     cv.arc(cx, py, pr, (1.2 * u).max(0.7), 0.0, TAU, Tone::Dim)?;
     glider(&mut cv, cx - side * pr, py, us, shading)?;
     if has_shift {
@@ -1479,7 +1491,7 @@ where
     text(d, look.label, "VERLUST", rx, label_y, Colors::DarkGray)?;
     if adv.r_known {
         let mut buf = [0u8; 8];
-        let s = fmt_num(&mut buf, (adv.bank_opt / DEG + 0.5) as i32, false, None);
+        let s = fmt_num(&mut buf, adv.bank_opt_deg as i32, false, None);
         let right = text(cv.raw()?, look.value, s, lx, value_y, Colors::White)?;
         let top = value_y - look.value.get_ascent() as f32;
         let rd = (3.2 * u).max(1.8);
@@ -1492,9 +1504,16 @@ where
             TAU,
             Tone::White,
         )?;
-        let s = fmt_num(&mut buf, (adv.loss * 10.0 + 0.5) as i32, true, None);
+        let soll_right = right as f32 + 2.0 * rd + 2.0 * u;
+        let s = fmt_num(&mut buf, adv.loss_dm as i32, true, None);
         let color = level_color(adv.level);
-        text(cv.raw()?, look.value, s, rx, value_y, color)?;
+        let right = text(cv.raw()?, look.value, s, rx, value_y, color)?;
+        // Dieselbe Formmarke wie auf der eigenen Seite, frei zwischen den beiden Zahlen: mit
+        // Abstand zu den Ziffern, damit der Ring nicht als Null gelesen wird
+        let left = 2.0 * (rx as i32) as f32 - right as f32;
+        let sr = (5.0 * u).max(3.5);
+        let sy = value_y - 0.5 * look.value.get_ascent() as f32;
+        level_mark(&mut cv, adv.level, 0.5 * (soll_right + left), sy, sr, u)?;
     } else {
         let d = cv.raw()?;
         text(d, look.value, "?", lx, value_y, Colors::Gray)?;

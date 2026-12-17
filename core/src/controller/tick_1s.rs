@@ -1,7 +1,7 @@
 use crate::{
     controller::persist::{persist_set, set_vario_mode},
     flight_physics::{
-        best_climb::{advise, CirclePolar, FlightState},
+        best_climb::{advise, settle, CirclePolar, FlightState},
         Polar,
     },
     model::{GpsState, SystemState, TcrMode, VarioModeControl},
@@ -31,12 +31,14 @@ pub fn best_climb_advice(cm: &mut CoreModel, polar: &Polar) {
         heading: cm.sensor.euler_yaw.to_radians(),
         tas: cm.sensor.airspeed.tas().to_m_s(),
     };
-    cm.calculated.best_climb = advise(
+    let mut adv = advise(
         &cm.sensor.thermal,
         cm.control.alive_ticks,
         polar.circle_polar().as_ref(),
         &fs,
     );
+    settle(&cm.calculated.best_climb, &mut adv);
+    cm.calculated.best_climb = adv;
 }
 
 pub fn recalc_polar(cm: &mut CoreModel, cc: &mut CoreController) {

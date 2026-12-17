@@ -43,6 +43,15 @@ pub const STALE_COUNTER_TICKS: u32 = 30;
 pub const SHIFT_MIN_M: f32 = 15.0;
 /// Halbe Breite des Fensters "jetzt aufrichten" um die Kernrichtung
 pub const SHIFT_NOW_HALF_WIDTH: f32 = 25.0 * DEG;
+/// Schaltabstand der Ampel in m/s: eine Stufe wechselt erst, wenn der Verlust ihre Grenze um
+/// diesen Betrag überschritten hat
+pub const LEVEL_HYST: f32 = 0.02;
+/// Ein gezeigter Kernpfeil bleibt, bis die Verlagerung unter diesen Wert fällt
+pub const SHIFT_HOLD_M: f32 = 10.0;
+/// „Jetzt aufrichten“ bleibt, bis die Nase so weit am Kern vorbei ist
+pub const SHIFT_NOW_HOLD_HALF_WIDTH: f32 = 32.0 * DEG;
+/// Eine gezeigte Zahl wechselt erst, wenn der Wert so weit (in Anzeigeschritten) von ihr weg ist
+pub const NUMBER_HOLD: f32 = 0.75;
 
 // ------------------------------------------------------------------ Rechenhilfen
 //
@@ -463,6 +472,62 @@ pub struct Advice {
     pub loss_shift: f32,
     pub level: Level,
     pub stall_warning: bool,
+    /// Die Verlagerung ist groß genug für einen Kernpfeil
+    pub has_shift: bool,
+    /// Gezeigte Zahlen: Soll-Querneigung in Grad, Verlust in Zehntel m/s
+    pub bank_opt_deg: i16,
+    pub loss_dm: i16,
+}
+
+fn level_of(loss: f32, green: f32, yellow: f32) -> Level {
+    if loss < green {
+        Level::Green
+    } else if loss < yellow {
+        Level::Yellow
+    } else {
+        Level::Red
+    }
+}
+
+fn hold_number(shown: i16, x: f32) -> i16 {
+    if (x - shown as f32).abs() < NUMBER_HOLD {
+        shown
+    } else {
+        (x + 0.5) as i16
+    }
+}
+
+/// Beruhigt, was die Anzeige schaltet: Ampelstufe, Kernpfeil, „jetzt aufrichten“ und die beiden
+/// Zahlen wechseln gegenüber der vorigen Empfehlung `prev` erst mit Schaltabstand. Die
+/// Messwerte selbst (Querneigung, Verlust, Verlagerung) bleiben unverzögert.
+pub fn settle(prev: &Advice, adv: &mut Advice) {
+    if prev.status != Status::Ok
+        || adv.status != Status::Ok
+        || prev.turn_right != adv.turn_right
+        || prev.r_known != adv.r_known
+    {
+        return;
+    }
+    if adv.level != Level::Unknown {
+        let (green, yellow) = match prev.level {
+            Level::Green => (LOSS_GREEN + LEVEL_HYST, LOSS_YELLOW),
+            Level::Yellow => (LOSS_GREEN - LEVEL_HYST, LOSS_YELLOW + LEVEL_HYST),
+            Level::Red => (LOSS_GREEN, LOSS_YELLOW - LEVEL_HYST),
+            Level::Unknown => (LOSS_GREEN, LOSS_YELLOW),
+        };
+        adv.level = level_of(adv.loss, green, yellow);
+    }
+    if prev.has_shift {
+        adv.has_shift = adv.shift_m >= SHIFT_HOLD_M;
+    }
+    let half_width = if prev.shift_now {
+        SHIFT_NOW_HOLD_HALF_WIDTH
+    } else {
+        SHIFT_NOW_HALF_WIDTH
+    };
+    adv.shift_now = adv.has_shift && adv.shift_bearing.abs() < half_width;
+    adv.bank_opt_deg = hold_number(prev.bank_opt_deg, adv.bank_opt / DEG);
+    adv.loss_dm = hold_number(prev.loss_dm, adv.loss * 10.0);
 }
 
 /// Rechnet die Empfehlung. Jede nicht endliche Eingabe führt zu einem Zustand ohne Zahlen.
@@ -541,7 +606,8 @@ pub fn advise(
     adv.shift_ahead = shift_ahead;
     adv.shift_m = shift_m;
     adv.shift_bearing = shift_bearing;
-    adv.shift_now = shift_m >= SHIFT_MIN_M && shift_bearing.abs() < SHIFT_NOW_HALF_WIDTH;
+    adv.has_shift = shift_m >= SHIFT_MIN_M;
+    adv.shift_now = adv.has_shift && shift_bearing.abs() < SHIFT_NOW_HALF_WIDTH;
     adv.bank = fs.roll;
     adv.bank_opt = opt.bank;
     adv.band_lo = opt.band_lo;
@@ -554,15 +620,13 @@ pub fn advise(
     adv.loss_bank = loss_bank;
     adv.loss_shift = loss_shift;
     // Ohne gemessenen Radius ist der Verlust nur eine Annahme: keine Ampelfarbe
-    adv.level = if !msg.r_known {
-        Level::Unknown
-    } else if loss < LOSS_GREEN {
-        Level::Green
-    } else if loss < LOSS_YELLOW {
-        Level::Yellow
+    adv.level = if msg.r_known {
+        level_of(loss, LOSS_GREEN, LOSS_YELLOW)
     } else {
-        Level::Red
+        Level::Unknown
     };
+    adv.bank_opt_deg = (opt.bank / DEG + 0.5) as i16;
+    adv.loss_dm = (loss * 10.0 + 0.5) as i16;
     adv.stall_warning = fs.tas < polar.stall_speed(fs.roll) * STALL_MARGIN_WARN;
     adv
 }
@@ -1304,5 +1368,132 @@ mod tests {
         assert!(clampf(f32::NAN, 0.0, 2.0).is_nan());
         // vertauschte Grenzen brechen nicht ab
         assert!(clampf(1.0, 2.0, 0.0).is_finite());
+    }
+
+    // ---------------------------------------------------------- ruhige Anzeige
+
+    /// Ein Wert, der um eine Schaltgrenze zittert, lässt die Anzeige nicht mitzittern; ein
+    /// echter Wechsel kommt im selben Takt durch.
+    #[test]
+    fn anzeige_schaltet_mit_abstand() {
+        let ok = |loss: f32, shift_m: f32, bearing_deg: f32, opt_deg: f32| {
+            let mut a = Advice {
+                status: Status::Ok,
+                r_known: true,
+                turn_right: true,
+                loss,
+                shift_m,
+                shift_bearing: bearing_deg * DEG,
+                bank_opt: opt_deg * DEG,
+                ..Advice::default()
+            };
+            a.level = level_of(loss, LOSS_GREEN, LOSS_YELLOW);
+            a.has_shift = shift_m >= SHIFT_MIN_M;
+            a.shift_now = a.has_shift && a.shift_bearing.abs() < SHIFT_NOW_HALF_WIDTH;
+            a.bank_opt_deg = (opt_deg + 0.5) as i16;
+            a.loss_dm = (loss * 10.0 + 0.5) as i16;
+            a
+        };
+        // Zittern um jede Grenze: Verlust 0,10 und 0,25 m/s, Verlagerung 15 m, Peilung 25°,
+        // Soll 44,5°, Verlust 0,15 (Zahl 0.1/0.2)
+        let cases: [(&str, [f32; 4], [f32; 4]); 6] = [
+            (
+                "gruen/gelb",
+                [0.091, 30.0, 90.0, 40.2],
+                [0.109, 30.0, 90.0, 40.2],
+            ),
+            (
+                "gelb/rot",
+                [0.241, 30.0, 90.0, 40.2],
+                [0.259, 30.0, 90.0, 40.2],
+            ),
+            ("pfeil", [0.3, 13.0, 90.0, 40.2], [0.3, 17.0, 90.0, 40.2]),
+            ("jetzt", [0.3, 30.0, 22.0, 40.2], [0.3, 30.0, 28.0, 40.2]),
+            ("soll", [0.3, 30.0, 90.0, 44.3], [0.3, 30.0, 90.0, 44.7]),
+            (
+                "verlust",
+                [0.33, 30.0, 90.0, 40.2],
+                [0.37, 30.0, 90.0, 40.2],
+            ),
+        ];
+        for (name, lo, hi) in cases {
+            let shown = |a: &Advice| (a.level, a.has_shift, a.shift_now, a.bank_opt_deg, a.loss_dm);
+            let (mut raw_changes, mut changes) = (0, 0);
+            let mut prev = ok(lo[0], lo[1], lo[2], lo[3]);
+            let mut prev_raw = prev;
+            for i in 1..40 {
+                let v = if i % 2 == 0 { lo } else { hi };
+                let raw = ok(v[0], v[1], v[2], v[3]);
+                let mut a = raw;
+                settle(&prev, &mut a);
+                raw_changes += (shown(&raw) != shown(&prev_raw)) as u32;
+                changes += (shown(&a) != shown(&prev)) as u32;
+                prev = a;
+                prev_raw = raw;
+            }
+            assert_eq!(raw_changes, 39, "{name}: der Fall zittert nicht");
+            assert!(changes <= 1, "{name}: {changes} Wechsel");
+        }
+        // Ein echter Wechsel wirkt sofort
+        let prev = ok(0.05, 5.0, 90.0, 40.0);
+        let mut a = ok(0.40, 60.0, 5.0, 47.0);
+        settle(&prev, &mut a);
+        assert_eq!(
+            (a.level, a.has_shift, a.shift_now, a.bank_opt_deg, a.loss_dm),
+            (Level::Red, true, true, 47, 4)
+        );
+        // Grenzen des Schaltabstands
+        let mut a = ok(LOSS_GREEN + LEVEL_HYST + 0.001, 30.0, 90.0, 40.0);
+        settle(&ok(0.05, 30.0, 90.0, 40.0), &mut a);
+        assert_eq!(a.level, Level::Yellow);
+        let mut a = ok(0.3, SHIFT_HOLD_M - 0.1, 0.0, 40.0);
+        settle(&ok(0.3, 30.0, 0.0, 40.0), &mut a);
+        assert!(!a.has_shift && !a.shift_now);
+        let mut a = ok(0.3, 30.0, -33.0, 40.0);
+        settle(&ok(0.3, 30.0, -20.0, 40.0), &mut a);
+        assert!(!a.shift_now);
+        // Ohne gemessenen Radius bleibt die Ampel aus
+        let mut a = ok(0.3, 30.0, 90.0, 40.0);
+        a.level = Level::Unknown;
+        let mut prev = ok(0.3, 30.0, 90.0, 40.0);
+        prev.level = Level::Unknown;
+        settle(&prev, &mut a);
+        assert_eq!(a.level, Level::Unknown);
+        // Nach einer Unterbrechung, anderem Drehsinn oder neuem Radius-Merker zählt nur der neue Wert
+        for prev in [
+            Advice::default(),
+            Advice {
+                turn_right: false,
+                ..ok(0.05, 30.0, 0.0, 40.0)
+            },
+            Advice {
+                r_known: false,
+                ..ok(0.05, 30.0, 0.0, 40.0)
+            },
+        ] {
+            let raw = ok(0.109, 12.0, 28.0, 40.7);
+            let mut a = raw;
+            settle(&prev, &mut a);
+            assert_eq!(a, raw);
+        }
+    }
+
+    /// advise() liefert die Anzeigewerte ohne Vorgeschichte: gerundet wie bisher
+    #[test]
+    fn anzeigewerte_aus_advise() {
+        let fs = FlightState {
+            roll: 30.0 * DEG,
+            heading: 0.0,
+            tas: 26.0,
+        };
+        let r = circle_radius(fs.roll, fs.tas);
+        for off in [0.0_f32, 14.0, 16.0, 80.0] {
+            let a = advise(&rx(msg(3.0, 110.0, r, off)), 100, Some(&POLAR), &fs);
+            assert_eq!(a.status, Status::Ok);
+            assert_eq!(a.has_shift, off >= SHIFT_MIN_M);
+            assert_eq!(a.bank_opt_deg, (a.bank_opt / DEG + 0.5) as i16);
+            assert_eq!(a.loss_dm, (a.loss * 10.0 + 0.5) as i16);
+            assert_eq!(a.shift_now, off >= SHIFT_MIN_M);
+        }
     }
 }

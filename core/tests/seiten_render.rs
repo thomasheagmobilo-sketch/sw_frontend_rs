@@ -12,7 +12,7 @@ mod seiten;
 use seiten::*;
 
 pub const SW_VERSION: SwVersion = SwVersion {
-    version: [0, 4, 1, 0],
+    version: [0, 4, 1, 1],
 };
 pub const HW_VERSION: HwVersion = HwVersion {
     version: [2, 0, 0, 0],
@@ -36,6 +36,11 @@ fn circling_model() -> CoreModel {
 
 fn draw(cm: &mut CoreModel) -> Fb {
     draw_on(cm)
+}
+
+#[test]
+fn mitte_ueberdeckt_nichts() {
+    check_small::<480, 480>(&DEVICE_CONST, "v2");
 }
 
 #[test]
@@ -379,6 +384,55 @@ fn mitte_ohne_radius_und_ueberziehwarnung() {
     assert!(n > 80, "Zeiger nicht rot ({n})");
 }
 
+/// Die Ampel ist auch ohne Farbensehen lesbar: zwischen den beiden Zahlen steht je Stufe eine
+/// andere Form (Scheibe, Ring, Dreieck). Verglichen wird nur hell/dunkel, nicht die Farbe.
+#[test]
+fn mitte_ampel_als_form() {
+    let base = scenes()[0].1;
+    let mask = |level: Level| -> Vec<bool> {
+        let fb = page(CenterView::BestClimb, &Advice { level, ..base });
+        // nur der Streifen der Zahlen unter der Beschriftung
+        (290 * W..330 * W)
+            .map(|i| fb.px[i] != Colors::Black)
+            .collect()
+    };
+    let none = mask(Level::Unknown);
+    let marks: Vec<Vec<bool>> = [Level::Green, Level::Yellow, Level::Red]
+        .iter()
+        .map(|l| {
+            let m = mask(*l);
+            m.iter().zip(&none).map(|(a, b)| a != b).collect()
+        })
+        .collect();
+    for (k, m) in marks.iter().enumerate() {
+        let n = m.iter().filter(|b| **b).count();
+        assert!(
+            (20..150).contains(&n),
+            "Stufe {k}: Marke mit {n} Bildpunkten"
+        );
+        // die Marke steht frei: mindestens 6 Bildpunkte Abstand zu den Ziffern
+        for (i, _) in m.iter().enumerate().filter(|(_, b)| **b) {
+            let (x, y) = (i % W, i / W);
+            for d in 1..=6 {
+                for j in [y * W + x - d, y * W + x + d] {
+                    assert!(m[j] || !none[j], "Stufe {k}: Marke berührt eine Zahl");
+                }
+            }
+        }
+    }
+    for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+        let diff = marks[a]
+            .iter()
+            .zip(&marks[b])
+            .filter(|(x, y)| x != y)
+            .count();
+        assert!(
+            diff >= 20,
+            "Formen {a}/{b} unterscheiden sich nur in {diff}"
+        );
+    }
+}
+
 /// Der Zielkreis der Draufsicht endet über der Beschriftung: die Zeile „SOLL / VERLUST“ ist
 /// dieselbe, ob der Kern hinten liegt (Kreis reicht nach unten) oder der Kreis sitzt.
 #[test]
@@ -494,6 +548,68 @@ fn old_sensor(case: usize, feed_ms: u32) -> (Status, bool, Fb) {
         "Kreisflug ging verloren, Probe taugt nicht"
     );
     (cm.calculated.best_climb.status, was_ok, draw(&mut cm))
+}
+
+/// Der Controller beruhigt die Empfehlung: zittert die Querneigung um 0,3°, während sie langsam
+/// durch die Schaltgrenzen läuft, wechseln Ampel und Zahlen viel seltener als die rohen Werte.
+#[test]
+fn controller_schaltet_mit_abstand() {
+    let mut cm = circling_model();
+    cm.config.center_circling = CenterView::BestClimb;
+    let (mut cc, _c_idle, _p_pers, _c_tx) = controller!(&mut cm);
+    let (mut raw_changes, mut changes, mut samples) = (0, 0, 0);
+    let mut last: Option<((i32, i32), (i32, i32))> = None;
+    for ms in 1..=60_000u32 {
+        if ms % 100 == 0 {
+            let t = ms as f32 * 0.001;
+            let jitter = if (ms / 100) % 2 == 0 { 0.15 } else { -0.15 };
+            let roll = 40.0 + 6.0 * (t * 0.05).sin() + jitter;
+            cm.sensor.euler_roll = roll.deg();
+            // Nase nach Norden wie in `msg`: der Kern liegt in der Kreismitte
+            cm.sensor.euler_yaw = 0.0_f32.deg();
+            cm.sensor.turn_rate = 0.3.rad_s();
+            let tick = cm.control.alive_ticks;
+            cm.sensor
+                .thermal
+                .receive(msg(40.0 * DEG, 26.0, (0.0, 0.0), (ms / 100) as u8), tick);
+        }
+        cc.tick_1ms(ms as u16, &mut cm);
+        if ms % 100 == 50 {
+            let a = cm.calculated.best_climb;
+            if a.status != Status::Ok {
+                last = None;
+                continue;
+            }
+            samples += 1;
+            let raw_level = if a.loss < LOSS_GREEN {
+                0
+            } else if a.loss < LOSS_YELLOW {
+                1
+            } else {
+                2
+            };
+            let now = (
+                (raw_level, (a.loss * 10.0 + 0.5) as i32),
+                (a.level as i32 - Level::Green as i32, a.loss_dm as i32),
+            );
+            if let Some(l) = last {
+                raw_changes += (now.0 != l.0) as u32;
+                changes += (now.1 != l.1) as u32;
+            }
+            last = Some(now);
+        }
+    }
+    println!("{samples} Takte, Wechsel roh {raw_changes}, gezeigt {changes}");
+    assert!(samples > 500, "nur {samples} Takte mit Empfehlung");
+    assert!(
+        raw_changes >= 30,
+        "nur {raw_changes} Wechsel, Probe taugt nicht"
+    );
+    assert!(changes >= 4, "Anzeige folgt nicht ({changes} Wechsel)");
+    assert!(
+        3 * changes <= raw_changes,
+        "gezeigt {changes} Wechsel bei {raw_changes} rohen"
+    );
 }
 
 #[test]

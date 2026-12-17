@@ -5,7 +5,7 @@ use corelib::*;
 mod seiten;
 
 pub const SW_VERSION: SwVersion = SwVersion {
-    version: [0, 4, 1, 0],
+    version: [0, 4, 1, 1],
 };
 pub const HW_VERSION: HwVersion = HwVersion {
     version: [1, 0, 0, 0],
