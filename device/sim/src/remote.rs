@@ -2,7 +2,7 @@
 //! die Umgebungsvariablen fehlen; der Simulator verhält sich dann wie bisher.
 //!
 //!   SIM_STEUER=127.0.0.1:5006   Textbefehle als UDP-Datagramme:
-//!                               `taste rechts|links|auf|ab|enter|esc|menue`,
+//!                               `taste rechts|links|auf|ab|enter|esc|menue|seite_rechts|seite_links`,
 //!                               `foto <datei.png>`, `roh <datei.rgb>`, `marke <text>`, `ende`
 //!   SIM_TX_LOG=<datei>          vom Display gesendete CAN-Frames: `ms;art;kennung;daten`
 //!   SIM_OHNE_TON=1              kein Audiogerät öffnen (Ton-Frames stehen weiter im TX-Log)
@@ -64,6 +64,8 @@ impl Remote {
                 "enter" => KeyEvent::BtnEnc,
                 "menue" => KeyEvent::BtnEncS3,
                 "esc" => KeyEvent::BtnEsc,
+                "seite_rechts" => KeyEvent::BtnEncPlusRotary2Right,
+                "seite_links" => KeyEvent::BtnEncPlusRotary2Left,
                 _ => {
                     eprintln!("Unknown key {:?}", arg);
                     return None;

@@ -302,7 +302,7 @@ impl Frontend {
                         Command::Mark(text) => {
                             // Marke mit den Größen, von denen die Kreisflugpolare abhängt
                             let state = format!(
-                                "{text} mitte={} pilot={:.1} ballast={:.1} leer={:.1} muster={} dichte={:.4} bugs={:.4} polare={:?}",
+                                "{text} mitte={} pilot={:.1} ballast={:.1} leer={:.1} muster={} dichte={:.4} bugs={:.4} polare={:?} seite={} opt={:.4} band={:.4}..{:.4} verlust={:.4}",
                                 cm.config.center_circling as u8,
                                 cm.glider_data.pilot_weight.to_kg(),
                                 cm.glider_data.water_ballast.to_kg(),
@@ -311,6 +311,11 @@ impl Frontend {
                                 cm.sensor.density.to_kg_m3(),
                                 cm.glider_data.bugs(),
                                 cc.polar.circle_polar(),
+                                cm.config.base_display as u8,
+                                cm.calculated.best_climb.bank_opt.to_degrees(),
+                                cm.calculated.best_climb.band_lo.to_degrees(),
+                                cm.calculated.best_climb.band_hi.to_degrees(),
+                                cm.calculated.best_climb.loss,
                             );
                             remote.mark(&state)
                         }

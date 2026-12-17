@@ -139,13 +139,14 @@ fn sim_vergleich() {
         println!("optimum {:.3}", optimum(&p, 3.0, 110.0).bank / DEG);
     }
     println!(
-        "kreisflug {} status {:?} bank {:.2} opt {:.2} band {:.2}..{:.2} shift {:.1}/{:.1} now {} level {:?}",
+        "kreisflug {} status {:?} bank {:.4} opt {:.4} band {:.4}..{:.4} verlust {:.4} shift {:.1}/{:.1} now {} level {:?}",
         cm.control.fly_mode == FlyMode::Circling,
         adv.status,
         adv.bank / DEG,
         adv.bank_opt / DEG,
         adv.band_lo / DEG,
         adv.band_hi / DEG,
+        adv.loss,
         adv.shift_right,
         adv.shift_ahead,
         adv.shift_now,
