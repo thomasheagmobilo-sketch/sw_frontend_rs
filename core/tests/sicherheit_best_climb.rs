@@ -295,9 +295,10 @@ fn ballast_geht_in_ueberziehgeschwindigkeit_und_polare() {
 }
 
 /// Was der Ballast an der Empfehlung ändert (Massenverhältnis 1,0 gegen 1,3, LS-3 WL, 385 kg →
-/// 500,5 kg): Die Soll-Querneigung wird in jedem Bart flacher oder bleibt, das erreichbare
-/// Steigen kleiner. Wer mit Ballast die Querneigung für „leer“ flöge, läge unter der
-/// Überziehgeschwindigkeit für „voll“ – deshalb muss der Ballast eingehen.
+/// 500,5 kg): Das erreichbare Steigen wird in jedem Bart kleiner; die Soll-Querneigung ändert
+/// sich um wenige Grad, meist steiler, im engen Bart flacher (nicht geprüft, nur ausgegeben).
+/// Wer mit Ballast die Sollfahrt für „leer“ flöge, läge unter der Überziehfahrt für „voll“ –
+/// deshalb muss der Ballast eingehen.
 #[test]
 fn ballastverhaeltnis_1_3_gegen_1_0() {
     let leer = polare("LS-3 WL", 1.225, 90.0, 0.0);
