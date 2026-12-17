@@ -31,10 +31,12 @@ mod view;
 pub use controller::persist;
 pub use controller::*;
 pub use model::{
-    menu, CoreModel, DeviceConst, DisplaySizes, Editable, FlyMode, HorizonSizes, Images, Misc,
-    OverlayMode, Palette, Sizes, StfSoundMode, VarioMode, VarioSizes, VisibleIconData,
+    menu, BaseDisplay, CirclingDirection, CoreModel, DeviceConst, DisplaySizes, Editable, FlyMode,
+    HorizonSizes, Images, Misc, OverlayMode, Palette, Sizes, StfSoundMode, VarioMode, VarioSizes,
+    VisibleIconData,
 };
-pub use view::best_climb::{draw_advice, shade, Look, Tone};
+pub use view::best_climb::{draw_advice, draw_compact, shade, Look, Tone};
+pub use view::viewable::centerview::{CenterType, CenterView};
 pub use view::{CoreView, FRAME_RATE};
 
 // Some helper functionality

@@ -1,0 +1,206 @@
+//! Gemeinsames der Seitentests: Bildspeicher, Modell im Kreisflug, Szenen.
+
+#![allow(dead_code)]
+
+use corelib::best_climb::*;
+use corelib::*;
+use embedded_graphics::{pixelcolor::Rgb888, prelude::*, primitives::Rectangle};
+
+/// Bildspeicher mit `WD × HT` Bildpunkten
+pub struct Screen<const WD: usize, const HT: usize> {
+    pub px: Vec<Colors>,
+}
+
+impl<const WD: usize, const HT: usize> Screen<WD, HT> {
+    pub fn new() -> Self {
+        Screen {
+            px: vec![Colors::Black; WD * HT],
+        }
+    }
+    /// Rohbild; der Dateiname trägt die Breite, wenn sie nicht 480 ist
+    pub fn save(&self, name: &str) {
+        if let Ok(dir) = std::env::var("BC_BILDER") {
+            let mut raw = Vec::with_capacity(WD * HT * 3);
+            for c in &self.px {
+                let rgb = Rgb888::from(*c);
+                raw.extend_from_slice(&[rgb.r(), rgb.g(), rgb.b()]);
+            }
+            std::fs::write(format!("{dir}/{name}.rgb"), raw).unwrap();
+        }
+    }
+}
+
+impl<const WD: usize, const HT: usize> OriginDimensions for Screen<WD, HT> {
+    fn size(&self) -> Size {
+        Size::new(WD as u32, HT as u32)
+    }
+}
+
+impl<const WD: usize, const HT: usize> DrawTarget for Screen<WD, HT> {
+    type Color = Colors;
+    type Error = CoreError;
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), CoreError>
+    where
+        I: IntoIterator<Item = Pixel<Colors>>,
+    {
+        for Pixel(p, c) in pixels {
+            if p.x >= 0 && p.y >= 0 && (p.x as usize) < WD && (p.y as usize) < HT {
+                self.px[p.y as usize * WD + p.x as usize] = c;
+            }
+        }
+        Ok(())
+    }
+    fn fill_solid(&mut self, area: &Rectangle, color: Colors) -> Result<(), CoreError> {
+        let area = area.intersection(&self.bounding_box());
+        for p in area.points() {
+            self.px[p.y as usize * WD + p.x as usize] = color;
+        }
+        Ok(())
+    }
+}
+
+impl<const WD: usize, const HT: usize> DrawImage for Screen<WD, HT> {
+    const DISPLAY_HEIGHT: u32 = HT as u32;
+    const DISPLAY_WIDTH: u32 = WD as u32;
+    fn set_rotation(&mut self, _rotation: Rotation) {}
+    unsafe fn draw_line_unchecked(&mut self, idx: usize, len: usize, color: Colors) {
+        for p in &mut self.px[idx..(idx + len).min(WD * HT)] {
+            *p = color;
+        }
+    }
+}
+
+pub fn circling_model_of(device: &'static DeviceConst) -> CoreModel {
+    let mut cm = CoreModel::new(device, 0x1234_5678);
+    cm.control.fly_mode = FlyMode::Circling;
+    cm.sensor.climb_rate = 2.2.m_s();
+    cm.sensor.average_climb_rate = 1.8.m_s();
+    cm.sensor.euler_roll = 40.0_f32.deg();
+    cm.sensor.euler_yaw = 281.0_f32.deg();
+    cm.sensor.wind_vector = WindVector::new(25.0.km_h(), 250.0_f32.deg());
+    cm.sensor.average_wind = WindVector::new(25.0.km_h(), 250.0_f32.deg());
+    cm.sensor.airspeed = AirSpeed::from_speeds(95.0.km_h(), 100.0.km_h());
+    cm
+}
+
+pub fn draw_on<const WD: usize, const HT: usize>(cm: &mut CoreModel) -> Screen<WD, HT> {
+    let mut view = CoreView::new(Screen::<WD, HT>::new(), cm);
+    view.prepare(cm);
+    view.draw().unwrap();
+    view.display
+}
+
+pub const POLAR: CirclePolar = CirclePolar {
+    v_ms: 22.5,
+    s_min: 0.65,
+    a: 0.0011,
+    v_stall: 19.0,
+};
+
+pub fn msg(roll: f32, tas: f32, off: (f32, f32), counter: u8) -> ThermalMsg {
+    msg_in(110.0, roll, tas, off, counter)
+}
+
+/// wie [`msg`] für einen Bart mit Halbmesser `r`
+pub fn msg_in(r: f32, roll: f32, tas: f32, off: (f32, f32), counter: u8) -> ThermalMsg {
+    let radius = circle_radius(roll, tas);
+    let centre = if roll > 0.0 { radius } else { -radius };
+    ThermalMsg {
+        w0: 3.0,
+        r,
+        confidence: 0.9,
+        valid: true,
+        circling: true,
+        r_known: true,
+        polar_from_display: true,
+        counter,
+        core_east: centre + off.0,
+        core_north: off.1,
+    }
+}
+
+/// Empfehlung für einen Kreis mit Querneigung `bank_deg` (rechts positiv), Nase nach Norden;
+/// `off` ist die Lage des Kerns relativ zur Kreismitte: rechts, voraus in m
+pub fn scene(bank_deg: f32, tas: f32, off: (f32, f32)) -> Advice {
+    scene_in(110.0, bank_deg, tas, off)
+}
+
+pub fn scene_in(r: f32, bank_deg: f32, tas: f32, off: (f32, f32)) -> Advice {
+    let roll = bank_deg * DEG;
+    let mut rx = ThermalRx::default();
+    rx.receive(msg_in(r, roll, tas, off, 1), 100);
+    let fs = FlightState {
+        roll,
+        heading: 0.0,
+        tas,
+    };
+    advise(&rx, 101, Some(&POLAR), &fs)
+}
+
+pub fn scenes() -> Vec<(&'static str, Advice)> {
+    let b = optimum(&POLAR, 3.0, 110.0).bank / DEG;
+    let mut no_polar = Advice::default();
+    no_polar.status = Status::NoPolar;
+    let mut searching = Advice::default();
+    searching.status = Status::Searching;
+    searching.confidence = 0.2;
+    vec![
+        ("1_kern_vorne_links", scene(b, 26.0, (-70.0, 70.0))),
+        ("2_zu_flach", scene(24.0, 26.0, (0.0, 0.0))),
+        ("3_zu_steil", scene(56.0, 29.0, (40.0, -30.0))),
+        ("4_linkskreis", scene(-b, 26.0, (30.0, -50.0))),
+        ("5_zentriert", scene(b, 26.0, (0.0, 0.0))),
+        ("6_zu_langsam", scene(50.0, 23.5, (0.0, 30.0))),
+        ("7_keine_daten", Advice::default()),
+        ("8_suche", searching),
+        ("9_polare_fehlt", no_polar),
+        ("a_enger_bart", scene_in(60.0, 50.0, 27.0, (20.0, 20.0))),
+        ("b_weiter_bart", scene_in(280.0, 38.0, 26.0, (-80.0, 20.0))),
+        (
+            "c_enger_bart_links",
+            scene_in(60.0, -50.0, 27.0, (20.0, 20.0)),
+        ),
+    ]
+}
+
+/// Die Mitte „Best Climb“ auf einem Gerät: im Maßstab seiner Vario-Skala, ohne etwas zu
+/// überdecken, was die Vario-Seite ohne Mitte zeigt
+pub fn check_small<const WD: usize, const HT: usize>(device: &'static DeviceConst, tag: &str) {
+    let center = device.sizes.display.center;
+    let reach = 101.0 * center.y as f32 / 240.0 + 1.0;
+    for (name, adv) in scenes() {
+        let mut pages = Vec::new();
+        for view in [CenterView::None, CenterView::BestClimb] {
+            let mut cm = circling_model_of(device);
+            cm.config.center_circling = view;
+            cm.calculated.best_climb = adv;
+            if adv.status == Status::Ok {
+                cm.sensor.euler_roll = adv.bank.rad();
+                if !adv.turn_right {
+                    cm.control.circling_direction = CirclingDirection::Left;
+                }
+            }
+            pages.push(draw_on::<WD, HT>(&mut cm));
+        }
+        pages[1].save(&format!("{tag}_{name}"));
+        let mut changed = 0;
+        for i in 0..WD * HT {
+            if pages[0].px[i] != pages[1].px[i] {
+                changed += 1;
+                let (dx, dy) = (
+                    (i % WD) as f32 - center.x as f32,
+                    (i / WD) as f32 - center.y as f32,
+                );
+                assert!(
+                    (dx * dx + dy * dy).sqrt() < reach,
+                    "{tag} {name}: {i} außerhalb"
+                );
+                assert!(
+                    pages[0].px[i] == Colors::Black,
+                    "{tag} {name}: {i} überdeckt"
+                );
+            }
+        }
+        assert!(changed > 400, "{tag} {name}: Mitte fehlt ({changed})");
+    }
+}

@@ -69,23 +69,45 @@ impl BestClimb {
         D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
     {
         let width = cm.device_const.sizes.display.width;
-        let look = if width >= 400 {
-            Look {
-                main: &cm.device_const.big_font,
-                value: &VALUE_LARGE,
-                label: &LABEL_LARGE,
-                shading: SHADING,
-            }
-        } else {
-            Look {
-                main: &cm.device_const.big_font,
-                value: &cm.device_const.small_font,
-                label: &LABEL_SMALL,
-                shading: SHADING,
-            }
-        };
-        draw_advice(display, &cm.calculated.best_climb, &look, width)
+        draw_advice(display, &cm.calculated.best_climb, &device_look(cm), width)
     }
+}
+
+/// Schriften des Geräts für diese Ansicht
+fn device_look(cm: &CoreModel) -> Look<'_> {
+    if cm.device_const.sizes.display.width >= 400 {
+        Look {
+            main: &cm.device_const.big_font,
+            value: &VALUE_LARGE,
+            label: &LABEL_LARGE,
+            shading: SHADING,
+        }
+    } else {
+        Look {
+            main: &cm.device_const.big_font,
+            value: &cm.device_const.small_font,
+            label: &LABEL_SMALL,
+            shading: SHADING,
+        }
+    }
+}
+
+/// Best Climb als Mitte der Vario-Seite (Auswahl „Best Climb“ unter „Center View Circling“).
+///
+/// Skala, Zeiger, Zahlen und Ton des Varios bleiben, wie sie sind; gezeichnet wird nur in den
+/// freien Kreis in der Mitte. Der Maßstab folgt dem Halbmesser der Vario-Skala.
+pub fn draw_center<D>(display: &mut D, cm: &CoreModel) -> Result<(), CoreError>
+where
+    D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
+{
+    let center = cm.device_const.sizes.display.center;
+    draw_compact(
+        display,
+        &cm.calculated.best_climb,
+        &device_look(cm),
+        center,
+        center.y as f32 / 240.0,
+    )
 }
 
 /// Farbton einer Fläche. Die Stufen darunter dienen der Kantenglättung.
@@ -1212,4 +1234,236 @@ where
         }
     }
     Ok(())
+}
+
+// Maße der kompakten Fassung im Entwurfsmaß (Vario-Skala mit Halbmesser 240)
+/// Halbmesser und halbe Breite des kleinen Neigungsbands
+const COMPACT_BAND: (f32, f32) = (90.0, 7.0);
+/// Mitte (über der Displaymitte) und Halbmesser der kleinen Draufsicht
+const COMPACT_PLAN: (f32, f32) = (7.0, 33.0);
+/// Abstand der beiden Zahlen von der Mitte und Grundlinie ihrer Beschriftung unter der Mitte
+const COMPACT_SIDE: (f32, f32) = (50.0, 47.0);
+/// Teilung des kleinen Bands: Sinus, Kosinus, Hauptstrich
+const COMPACT_SCALE: [(f32, f32, bool); 5] = [
+    (0.0, 1.0, true),
+    (0.258_819, 0.965_926, false),
+    (0.5, 0.866_025, true),
+    (
+        core::f32::consts::FRAC_1_SQRT_2,
+        core::f32::consts::FRAC_1_SQRT_2,
+        false,
+    ),
+    (0.866_025, 0.5, true),
+];
+
+/// Zeichnet die kompakte Fassung um `center`: kleines Neigungsband mit Soll-Zone in Ampelfarbe
+/// (steht über beide Bandkanten hinaus, heller Strich = beste Querneigung) und Zeiger der
+/// eigenen Querneigung innen, darin die Draufsicht mit Kernpfeil, darunter Soll-Querneigung
+/// und Verlust. Nichts reicht weiter als 100 Einheiten von der Mitte.
+///
+/// Der Untergrund wird nicht gelöscht; `u` ist der Maßstab (1 = Vario-Skala mit Halbmesser 240).
+pub fn draw_compact<D>(
+    display: &mut D,
+    adv: &Advice,
+    look: &Look,
+    center: Point,
+    u: f32,
+) -> Result<(), CoreError>
+where
+    D: DrawTarget<Color = Colors, Error = CoreError>,
+{
+    let mut cv = Canvas::new(display);
+    let (cx, cy) = (center.x as f32, center.y as f32);
+    let ok = adv.status == Status::Ok;
+    let side = if adv.turn_right { 1.0 } else { -1.0 };
+    let shading = look.shading;
+
+    let (r_band, hw_band) = (COMPACT_BAND.0 * u, COMPACT_BAND.1 * u);
+    let (r_in, r_out) = (r_band - hw_band, r_band + hw_band);
+    let a_end = 65.0 * DEG;
+    // Ohne Empfehlung tritt das Band zurück
+    let base = if ok { 1.0 } else { 0.5 };
+    let edge = -0.4 * hw_band;
+    let rings = [
+        (edge, if ok { Colors::Gainsboro } else { Colors::Gray }),
+        (99.0, if ok { Colors::White } else { Colors::Silver }),
+    ];
+    cv.band(
+        cx,
+        cy,
+        r_band,
+        hw_band,
+        -a_end,
+        a_end,
+        true,
+        Some(if ok { Colors::White } else { Colors::Silver }),
+        if shading { &rings } else { &[] },
+        |_, cov, t| {
+            let gain = if shading && t < edge { 0.72 } else { 1.0 };
+            shade(Tone::White, cov * gain * base)
+        },
+    )?;
+
+    // Soll-Zone: das Band selbst trägt die Ampelfarbe; sie steht über beide Kanten hinaus
+    if ok && adv.r_known && adv.band_hi > adv.band_lo {
+        if let Some(ramp) = level_ramp(adv.level) {
+            let lo = clampf(adv.band_lo, 0.0, 63.0 * DEG);
+            let hi = clampf(adv.band_hi, 0.0, 63.0 * DEG);
+            let (a0, a1) = if adv.turn_right { (lo, hi) } else { (-hi, -lo) };
+            let hw_zone = hw_band + (2.0 * u).max(1.0);
+            cv.band(
+                cx,
+                cy,
+                r_band,
+                hw_zone,
+                a0,
+                a1,
+                false,
+                None,
+                &[],
+                |_, cov, t| {
+                    if cov <= 0.5 {
+                        None
+                    } else if shading && t < -0.5 * hw_zone {
+                        Some(ramp[3])
+                    } else {
+                        Some(ramp[2])
+                    }
+                },
+            )?;
+        }
+    }
+
+    // Teilung 0/15/30/45/60° nach beiden Seiten
+    for sgn in [-1.0f32, 1.0] {
+        for (sin, co, major) in COMPACT_SCALE {
+            if sin == 0.0 && sgn < 0.0 {
+                continue;
+            }
+            let s = sgn * sin;
+            let from = if major { r_in + 1.0 } else { r_band };
+            cv.line(
+                cx + from * s,
+                cy - from * co,
+                cx + (r_out - 1.0) * s,
+                cy - (r_out - 1.0) * co,
+                (if major { 1.5 } else { 1.0 } * u).max(0.7),
+                Tone::Ink,
+            )?;
+        }
+    }
+
+    let (py, pr) = (cy - COMPACT_PLAN.0 * u, COMPACT_PLAN.1 * u);
+    if !ok {
+        let caption = match adv.status {
+            Status::NoData => "KEINE DATEN",
+            Status::NotCircling => "KEIN KREISFLUG",
+            Status::NoPolar => "POLARE FEHLT",
+            _ => "SUCHE KERN",
+        };
+        cv.arc(cx, py, pr, (1.4 * u).max(0.7), 0.0, TAU, Tone::Dim)?;
+        if adv.status == Status::Searching {
+            let part = clampf(adv.confidence / CONFIDENCE_MIN, 0.0, 1.0);
+            if part > 0.02 {
+                cv.arc(cx, py, pr, (2.0 * u).max(0.9), 0.0, part * TAU, Tone::White)?;
+            }
+        }
+        let d = cv.raw()?;
+        let h = look.value.get_ascent() as f32;
+        text(d, look.value, "?", cx, py + 0.5 * h, Colors::Gray)?;
+        let y = cy + COMPACT_SIDE.1 * u + look.label.get_ascent() as f32;
+        text(d, look.label, caption, cx, y, Colors::Silver)?;
+        return Ok(());
+    }
+
+    // Beste Querneigung: heller Strich quer über die Zone. Zeiger der eigenen Querneigung innen.
+    if adv.r_known {
+        let a = side * clampf(adv.bank_opt, 0.0, 63.0 * DEG);
+        let (s, co) = (a.sin(), a.cos());
+        let (from, to) = (r_in - 1.0 * u, r_out + 1.0 * u);
+        cv.line(
+            cx + from * s,
+            cy - from * co,
+            cx + to * s,
+            cy - to * co,
+            (1.3 * u).max(0.8),
+            Tone::White,
+        )?;
+    }
+    let a = clampf(adv.bank, -64.0 * DEG, 64.0 * DEG);
+    let (s, co) = (a.sin(), a.cos());
+    let (tip, base, half) = (r_in - 2.0 * u, r_in - 19.0 * u, 9.0 * u);
+    let tone = if adv.stall_warning {
+        Tone::Red
+    } else {
+        Tone::White
+    };
+    cv.triangle(
+        [
+            (cx + tip * s, cy - tip * co),
+            (cx + base * s + half * co, cy - base * co + half * s),
+            (cx + base * s - half * co, cy - base * co - half * s),
+        ],
+        tone,
+    )?;
+
+    // Draufsicht, Nase oben: eigener Kreis, Zielkreis um den Kern, Pfeil dorthin.
+    // Sie endet über der Beschriftung der Zahlen.
+    let (lx, rx) = (cx - COMPACT_SIDE.0 * u, cx + COMPACT_SIDE.0 * u);
+    let label_y = cy + COMPACT_SIDE.1 * u;
+    let value_y = label_y + look.value.get_ascent() as f32 + 4.0 * u;
+    let full_h = cv.h;
+    cv.h = full_h.min((label_y - look.label.get_ascent() as f32 - 2.0 * u) as i32);
+    let us = 0.62 * u;
+    let scale = pr / adv.radius.max(1.0);
+    let k = if adv.r_known {
+        clampf(adv.shift_m * scale, 15.0 * u, 0.72 * pr)
+    } else {
+        0.55 * pr
+    };
+    let (sb, cb) = (adv.shift_bearing.sin(), adv.shift_bearing.cos());
+    let has_shift = adv.shift_m >= SHIFT_MIN_M && k.is_finite() && sb.is_finite();
+    cv.arc(cx, py, pr, (1.2 * u).max(0.7), 0.0, TAU, Tone::Dim)?;
+    glider(&mut cv, cx - side * pr, py, us, shading)?;
+    if has_shift {
+        let (kx, ky) = (cx + k * sb, py - k * cb);
+        cv.arc(kx, ky, pr, (1.5 * u).max(0.8), 0.0, TAU, Tone::Mid)?;
+        arrow(&mut cv, (cx, py), (kx, ky), us, adv.shift_now, shading)?;
+    } else {
+        // Kreis sitzt: Zielmarke in der Mitte
+        cv.arc(cx, py, 8.0 * u, (1.3 * u).max(0.7), 0.0, TAU, Tone::Mid)?;
+        cv.disc(cx, py, 3.5 * u, Tone::White)?;
+    }
+
+    cv.flush()?;
+    cv.h = full_h;
+
+    // Soll-Querneigung links, Verlust rechts
+    let d = cv.raw()?;
+    text(d, look.label, "SOLL", lx, label_y, Colors::DarkGray)?;
+    text(d, look.label, "VERLUST", rx, label_y, Colors::DarkGray)?;
+    if adv.r_known {
+        let mut buf = [0u8; 8];
+        let s = fmt_num(&mut buf, (adv.bank_opt / DEG + 0.5) as i32, false, None);
+        let right = text(cv.raw()?, look.value, s, lx, value_y, Colors::White)?;
+        let top = value_y - look.value.get_ascent() as f32;
+        let rd = (3.2 * u).max(1.8);
+        cv.arc(
+            right as f32 + rd + 2.0 * u,
+            top + rd,
+            rd,
+            (1.1 * u).max(0.7),
+            0.0,
+            TAU,
+            Tone::White,
+        )?;
+        let s = fmt_num(&mut buf, (adv.loss * 10.0 + 0.5) as i32, true, None);
+        let color = level_color(adv.level);
+        text(cv.raw()?, look.value, s, rx, value_y, color)?;
+    } else {
+        let d = cv.raw()?;
+        text(d, look.value, "?", lx, value_y, Colors::Gray)?;
+        text(d, look.value, "?", rx, value_y, Colors::Gray)?;
+    }
+    cv.flush()
 }

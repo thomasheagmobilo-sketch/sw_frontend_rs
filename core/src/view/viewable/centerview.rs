@@ -34,14 +34,17 @@ pub enum CenterView {
     DoubleArrowStraight,
     ThermalAssistant1,
     ThermalAssistant2,
+    /// Best Climb kompakt; neue Werte nur hier anhängen, die Zahl wird gespeichert
+    BestClimb,
     LastElemntNotInUse,
 }
 
-const CIRCLING_CENTER_VIEW: [CenterView; 4] = [
+const CIRCLING_CENTER_VIEW: [CenterView; 5] = [
     CenterView::SingleArrowCircling,
     CenterView::DoubleArrowCircling,
     CenterView::ThermalAssistant1,
     CenterView::ThermalAssistant2,
+    CenterView::BestClimb,
 ];
 
 const STRAIGHT_CENTER_VIEW: [CenterView; 2] = [
@@ -112,6 +115,7 @@ impl CenterView {
             CenterView::DoubleArrowStraight => "Double Arrow",
             CenterView::ThermalAssistant1 => "Dotted Assistant",
             CenterView::ThermalAssistant2 => "Spider Assistant",
+            CenterView::BestClimb => "Best Climb",
             CenterView::None => "None",
             CenterView::LastElemntNotInUse => "",
         }
@@ -135,6 +139,7 @@ impl CenterView {
             CenterView::DoubleArrowStraight => draw_double_arrow(display, cm),
             CenterView::ThermalAssistant1 => draw_thermal_assitant1(display, cm, thermal_data),
             CenterView::ThermalAssistant2 => draw_thermal_assitant2(display, cm, thermal_data),
+            CenterView::BestClimb => crate::view::best_climb::draw_center(display, cm),
             CenterView::LastElemntNotInUse => Ok(()),
         }
     }

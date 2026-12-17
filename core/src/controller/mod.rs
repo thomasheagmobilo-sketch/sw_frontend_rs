@@ -208,7 +208,10 @@ impl CoreController {
             core_model.control.circling_direction,
         );
 
-        if core_model.config.base_display == BaseDisplay::BestClimb {
+        if core_model.config.base_display == BaseDisplay::BestClimb
+            || core_model.config.center_circling
+                == crate::view::viewable::centerview::CenterView::BestClimb
+        {
             best_climb_advice(core_model, &self.polar);
         }
 
