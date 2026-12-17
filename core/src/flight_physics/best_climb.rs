@@ -101,6 +101,38 @@ pub fn sqrt(x: f32) -> f32 {
 ///
 /// Polynomnäherung nach Abramowitz/Stegun 9.8.1 und 9.8.2. Die Tests vergleichen gegen die
 /// Mittelung über den Kreis.
+/// Tangens mit bekannter Genauigkeit (relativ besser als 1e-5 bis 1,5 rad = 86°).
+///
+/// `F32Ext::tan` ist je nach micromath-Version verschieden gerechnet: bis 2.1 als Quotient der
+/// groben Näherungen für Sinus und Kosinus (Fehler bis 0,6 %), ab 2.2 als eigene Reihe. Die Geräte
+/// sind auf 2.0 und 2.1 festgeschrieben, die Tests der Kernbibliothek nehmen die neueste Fassung –
+/// sie prüften also einen Tangens, der nicht fliegt. Hier deshalb die Reihen für Sinus und Kosinus
+/// ausgeschrieben: Gerät, Host-Test und Simulator rechnen dieselben Bits.
+pub fn tan(x: f32) -> f32 {
+    if x.is_nan() {
+        return f32::NAN;
+    }
+    if !(-1.5..=1.5).contains(&x) {
+        return F32Ext::sin(x) / F32Ext::cos(x); // Querneigungen liegen weit darunter
+    }
+    let q = x * x;
+    let s = x
+        * (1.0
+            + q * (-1.0 / 6.0
+                + q * (1.0 / 120.0
+                    + q * (-1.0 / 5040.0
+                        + q * (1.0 / 362_880.0
+                            + q * (-1.0 / 39_916_800.0 + q / 6_227_020_800.0))))));
+    let c = 1.0
+        + q * (-0.5
+            + q * (1.0 / 24.0
+                + q * (-1.0 / 720.0
+                    + q * (1.0 / 40_320.0
+                        + q * (-1.0 / 3_628_800.0
+                            + q * (1.0 / 479_001_600.0 - q / 87_178_291_200.0))))));
+    s / c
+}
+
 pub fn bessel_i0e(x: f32) -> f32 {
     let x = if x < 0.0 { -x } else { x };
     if x < 3.75 {
@@ -283,7 +315,7 @@ pub fn load_factor(bank: f32) -> f32 {
 /// Kreisradius in m
 pub fn circle_radius(bank: f32, tas: f32) -> f32 {
     let b = bank.abs().clamp(1.0 * DEG, 70.0 * DEG);
-    tas * tas / (G * F32Ext::tan(b))
+    tas * tas / (G * tan(b))
 }
 
 /// Mittlerer Aufwind auf einem Kreis mit Radius `r`, dessen Mitte `d` neben dem Kern liegt
@@ -964,6 +996,35 @@ mod tests {
                 (l.bank_opt, l.level, l.shift_now)
             );
             assert_eq!(r.bank, -l.bank);
+        }
+    }
+
+    /// Der Merker „Radius bekannt“ hängt nicht am Drehsinn: derselbe Frame, gespiegelt geflogen,
+    /// gibt auf beiden Seiten dieselbe Auskunft (Anlass: Simulator, Rechtskreis mit „?“).
+    #[test]
+    fn spiegelsymmetrie_radius_merker() {
+        for flags in [0x1b_u8, 0x1f] {
+            let known = flags & 0x04 != 0;
+            let frame = |east: i16| {
+                let e = east.to_le_bytes();
+                ThermalMsg::decode(&[52, 53, 186, flags, e[0], e[1], 52, 0]).unwrap()
+            };
+            let fs = |roll: f32, heading: f32| FlightState {
+                roll,
+                heading,
+                tas: 25.0,
+            };
+            let r = advise(&rx(frame(-90)), 100, Some(&POLAR), &fs(0.698, 0.4));
+            let l = advise(&rx(frame(90)), 100, Some(&POLAR), &fs(-0.698, -0.4));
+            assert_eq!((r.status, l.status), (Status::Ok, Status::Ok));
+            assert_eq!((r.r_known, l.r_known), (known, known));
+            assert_eq!(r.level, l.level);
+            assert_eq!(r.level == Level::Unknown, !known);
+            assert_eq!(
+                (r.bank_opt, r.loss, r.shift_m),
+                (l.bank_opt, l.loss, l.shift_m)
+            );
+            assert!((r.shift_bearing + l.shift_bearing).abs() < 1e-4);
         }
     }
 

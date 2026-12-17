@@ -17,7 +17,7 @@
 
 use crate::{
     flight_physics::best_climb::{
-        clampf, sqrt, Advice, Level, Status, CONFIDENCE_MIN, DEG, SHIFT_MIN_M,
+        clampf, sqrt, tan, Advice, Level, Status, CONFIDENCE_MIN, DEG, SHIFT_MIN_M,
     },
     model::CoreModel,
     utils::Colors,
@@ -348,11 +348,11 @@ where
             (0.0, 0.0, 0.0, (cx, cy), (cx, cy))
         } else {
             (
-                mid.sin(),
-                -mid.cos(),
-                half.cos(),
-                (cx + r * a0.sin(), cy - r * a0.cos()),
-                (cx + r * a1.sin(), cy - r * a1.cos()),
+                F32Ext::sin(mid),
+                -F32Ext::cos(mid),
+                F32Ext::cos(half),
+                (cx + r * F32Ext::sin(a0), cy - r * F32Ext::cos(a0)),
+                (cx + r * F32Ext::sin(a1), cy - r * F32Ext::cos(a1)),
             )
         };
         let ro = r + hw + 1.0;
@@ -523,8 +523,8 @@ where
         {
             return Ok(());
         }
-        let (s0, c0) = (a0.sin(), a0.cos());
-        let (s1, c1) = (a1.sin(), a1.cos());
+        let (s0, c0) = (F32Ext::sin(a0), F32Ext::cos(a0));
+        let (s1, c1) = (F32Ext::sin(a1), F32Ext::cos(a1));
         let ends = [(cx + r * s0, cy - r * c0), (cx + r * s1, cy - r * c1)];
         let ro = r + hw + 1.0;
         let ri = (r - hw - 1.0).max(0.0);
@@ -533,7 +533,7 @@ where
         // Nur die Zeilen und Spalten anfassen, in denen das Ringstück liegen kann
         let a_max = a0.abs().max(a1.abs());
         let y_end = if a_max < 0.25 * TAU {
-            cy - ri * a_max.cos() + hw + 2.0
+            cy - ri * F32Ext::cos(a_max) + hw + 2.0
         } else {
             cy + ro
         };
@@ -919,7 +919,7 @@ where
         // Marke des Optimums: Keil im Band, Spitze von außen auf den Soll-Streifen
         if adv.r_known {
             let a = side * clampf(adv.bank_opt, 0.0, 63.0 * DEG);
-            let (s, co) = (a.sin(), a.cos());
+            let (s, co) = (F32Ext::sin(a), F32Ext::cos(a));
             let (tip, base, half) = (r_in + 13.0 * u, r_in + 21.0 * u, 5.5 * u);
             cv.triangle(
                 [
@@ -932,7 +932,7 @@ where
         }
         // Zeiger der eigenen Querneigung: Dreieck innen am Band
         let a = clampf(adv.bank, -64.0 * DEG, 64.0 * DEG);
-        let (s, co) = (a.sin(), a.cos());
+        let (s, co) = (F32Ext::sin(a), F32Ext::cos(a));
         let (tip, base, half) = (r_in - 3.0 * u, r_in - 25.0 * u, 11.0 * u);
         let tone = if adv.stall_warning {
             Tone::Red
@@ -1002,7 +1002,10 @@ where
     } else {
         0.55 * r
     };
-    let (sb, cb) = (adv.shift_bearing.sin(), adv.shift_bearing.cos());
+    let (sb, cb) = (
+        F32Ext::sin(adv.shift_bearing),
+        F32Ext::cos(adv.shift_bearing),
+    );
     let has_shift = adv.shift_m >= SHIFT_MIN_M && k.is_finite() && sb.is_finite();
     let k = if has_shift { k } else { 0.0 };
     let (kx, ky) = if has_shift {
@@ -1013,11 +1016,7 @@ where
     cv.arc(c, cy, r, (1.4 * u).max(0.7), 0.0, TAU, Tone::Dim)?;
     if has_shift {
         let ratio = if adv.r_known {
-            clampf(
-                adv.bank.abs().tan() / adv.bank_opt.tan().max(0.1),
-                0.78,
-                1.25,
-            )
+            clampf(tan(adv.bank.abs()) / tan(adv.bank_opt).max(0.1), 0.78, 1.25)
         } else {
             1.0
         };
@@ -1379,7 +1378,7 @@ where
     // Beste Querneigung: heller Strich quer über die Zone. Zeiger der eigenen Querneigung innen.
     if adv.r_known {
         let a = side * clampf(adv.bank_opt, 0.0, 63.0 * DEG);
-        let (s, co) = (a.sin(), a.cos());
+        let (s, co) = (F32Ext::sin(a), F32Ext::cos(a));
         let (from, to) = (r_in - 1.0 * u, r_out + 1.0 * u);
         cv.line(
             cx + from * s,
@@ -1391,7 +1390,7 @@ where
         )?;
     }
     let a = clampf(adv.bank, -64.0 * DEG, 64.0 * DEG);
-    let (s, co) = (a.sin(), a.cos());
+    let (s, co) = (F32Ext::sin(a), F32Ext::cos(a));
     let (tip, base, half) = (r_in - 2.0 * u, r_in - 19.0 * u, 9.0 * u);
     let tone = if adv.stall_warning {
         Tone::Red
@@ -1421,7 +1420,10 @@ where
     } else {
         0.55 * pr
     };
-    let (sb, cb) = (adv.shift_bearing.sin(), adv.shift_bearing.cos());
+    let (sb, cb) = (
+        F32Ext::sin(adv.shift_bearing),
+        F32Ext::cos(adv.shift_bearing),
+    );
     let has_shift = adv.shift_m >= SHIFT_MIN_M && k.is_finite() && sb.is_finite();
     cv.arc(cx, py, pr, (1.2 * u).max(0.7), 0.0, TAU, Tone::Dim)?;
     glider(&mut cv, cx - side * pr, py, us, shading)?;

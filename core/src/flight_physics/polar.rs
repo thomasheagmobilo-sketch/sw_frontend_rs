@@ -1,4 +1,4 @@
-use super::best_climb::CirclePolar;
+use super::best_climb::{sqrt as sqrt_genau, CirclePolar};
 use crate::flight_physics::{polar_store::BasicGliderData, AirSpeed};
 use crate::system_of_units::{Density, Float, FloatToMass, Mass, Speed};
 use crate::FloatToSpeed;
@@ -91,6 +91,8 @@ pub struct Polar {
     curr: PolarKoefs,     // current koefs
     refer: PolarKoefs,    // reference coefs
     v_stall: Float,       // m/s TAS, aus der Flächenbelastung geschätzt
+    /// Koeffizienten a, b, c für Best Climb, mit genauer Wurzel umgerechnet (siehe [Polar::recalc])
+    circle: [Float; 3],
 }
 
 impl Default for Polar {
@@ -117,6 +119,7 @@ impl Default for Polar {
             max_speed: 0.0,
             density_ratio: 1.0,
             v_stall: 0.0,
+            circle: [0.0; 3],
         }
     }
 }
@@ -159,6 +162,7 @@ impl Polar {
         self.refer = self.curr.clone();
         self.max_speed = bgd.max_speed / 3.6;
         self.density_ratio = 1.0;
+        self.circle = [a, b, c];
     }
 
     /// recalc polar to adopt weight and density changes
@@ -182,11 +186,32 @@ impl Polar {
 
         // Die Polare kennt keine Überziehgeschwindigkeit, ihr `v_min` ist der Scheitel der
         // Näherungsparabel. Für Best Climb wird sie aus der Flächenbelastung geschätzt.
+        //
+        // `.sqrt()` ist auf dem Gerät die Bit-Näherung von micromath (bis 6 % zu groß), auf dem
+        // Rechner mit Standardbibliothek die genaue Wurzel: Gerät, Host-Test und Simulator
+        // rechneten deshalb verschieden (Überziehgeschwindigkeit LS-3 WL 21,47 statt 20,76 m/s).
+        // Best Climb bekommt seine Werte über die eigene Wurzel mit bekannter Genauigkeit; die
+        // übrige Polare (Sollfahrt, Netto) bleibt unverändert.
         let wing_area = glider_data.basic_glider_data.wing_area;
         self.v_stall = if wing_area > 1.0 && weight > 0.0 {
-            (2.0 * weight * 9.80665 / (density.to_kg_m3() * wing_area * CL_MAX_ASSUMED)).sqrt()
+            sqrt_genau(2.0 * weight * 9.80665 / (density.to_kg_m3() * wing_area * CL_MAX_ASSUMED))
         } else {
             0.0
+        };
+        let ratio_genau = if self.refer.weight > 0.0 && density.to_kg_m3() > 0.0 {
+            sqrt_genau(weight / self.refer.weight)
+                * sqrt_genau(Density::AT_NN().0 / density.to_kg_m3())
+        } else {
+            0.0
+        };
+        self.circle = if ratio_genau > 0.0 {
+            [
+                glider_data.bugs * self.refer.a / ratio_genau,
+                glider_data.bugs * self.refer.b,
+                glider_data.bugs * self.refer.c * ratio_genau,
+            ]
+        } else {
+            [0.0; 3]
         };
     }
 
@@ -249,12 +274,12 @@ impl Polar {
     /// (im Polarenspeicher bei 26 von 168). Deshalb gehört die geschätzte Überziehgeschwindigkeit
     /// dazu; Best Climb rechnet nie mit einer langsameren Fahrt.
     pub fn circle_polar(&self) -> Option<CirclePolar> {
-        let a = self.curr.a;
+        let [a, b, c] = self.circle;
         if !a.is_finite() || a == 0.0 {
             return None;
         }
-        let v_ms = -self.curr.b / (2.0 * a);
-        let s_min = (self.curr.c - self.curr.b * self.curr.b / (4.0 * a)).abs();
+        let v_ms = -b / (2.0 * a);
+        let s_min = (c - b * b / (4.0 * a)).abs();
         let polar = CirclePolar {
             v_ms,
             s_min,
