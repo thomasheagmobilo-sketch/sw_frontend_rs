@@ -7,7 +7,7 @@ pub const SW_VERSION: SwVersion = SwVersion {
 };
 
 #[allow(unused)]
-pub const GIT_COMIT_HASH: &str = "4b62dc";
+pub const GIT_COMIT_HASH: &str = "c8422e";
 
 #[allow(unused)]
 pub const GIT_COMMIT_TIME: &str = "2026-12-17T13:45:47+01:0";
