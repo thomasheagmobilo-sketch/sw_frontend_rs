@@ -7,6 +7,7 @@ mod error;
 mod gui_events;
 mod frontend;
 mod hardware;
+mod remote;
 mod tcp;
 
 mod device;

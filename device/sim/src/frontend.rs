@@ -11,6 +11,7 @@ use crate::{
     Com, tcp::TcpServer, hardware, OutPins, LogSettings, Error,
     dev_const::{DEVICE_CONST, DISPLAY_WIDTH, DISPLAY_HEIGHT},
     AppWindow, hardware::{CanReader, Display, Storage, Sound},
+    remote::{Command, Remote},
     hardware::{DISPLAY_WIDTH_INC_PAD, DISPLAY_HEIGHT_INC_PAD},
 };
 
@@ -234,7 +235,8 @@ impl Frontend {
         
             let outputs_ = Outputs::new();
             let mut can_reader = CanReader::new("127.0.0.1:5005");
-            let sound = Sound::new();
+            let sound = if Remote::sound_enabled() { Some(Sound::new()) } else { None };
+            let mut remote = Remote::new();
             let mut img_no = 0;
             let mut clipboard_ctx = Clipboard::new().unwrap();
 
@@ -280,6 +282,42 @@ impl Frontend {
                     }
                 };
 
+                while let Some(command) = remote.next() {
+                    // Befehle der Fernsteuerung (nur mit SIM_STEUER)
+                    match command {
+                        Command::Key(key) => cc.event_handler(Event::KeyItem(key), &mut cm),
+                        Command::Photo(path) => {
+                            view.display.take_snapshot();
+                            view.display.save(Some(path));
+                        }
+                        Command::Raw(path) => {
+                            let rgb: Vec<u8> = view.display.as_raw()
+                                .chunks(4)
+                                .flat_map(|px| [px[0], px[1], px[2]])
+                                .collect();
+                            if std::fs::write(&path, rgb).is_err() {
+                                eprintln!("Could not write to '{:?}'", path);
+                            }
+                        }
+                        Command::Mark(text) => {
+                            // Marke mit den Größen, von denen die Kreisflugpolare abhängt
+                            let state = format!(
+                                "{text} mitte={} pilot={:.1} ballast={:.1} leer={:.1} muster={} dichte={:.4} bugs={:.4} polare={:?}",
+                                cm.config.center_circling as u8,
+                                cm.glider_data.pilot_weight.to_kg(),
+                                cm.glider_data.water_ballast.to_kg(),
+                                cm.glider_data.basic_glider_data.empty_mass,
+                                cm.config.glider_idx,
+                                cm.sensor.density.to_kg_m3(),
+                                cm.glider_data.bugs(),
+                                cc.polar.circle_polar(),
+                            );
+                            remote.mark(&state)
+                        }
+                        Command::Quit => quit_event_loop().unwrap(),
+                    }
+                }
+
                 while let Some(frame) = can_reader.read() {
                     if filter_can_in {
                         let msg = format!("{:?}", frame.basic_frame());
@@ -317,9 +355,12 @@ impl Frontend {
                 while let Some(frame) = c_tx_frames.dequeue() {
                     if let Frame::Specific(specific_frame) = frame {
                         if specific_frame.specific_id == 0 {
-                            sound.from_can_datagram(frame);
+                            if let Some(sound) = &sound {
+                                sound.from_can_datagram(frame);
+                            }
                         }
                     }
+                    remote.log_tx(&frame);
                     if filter_can_out {
                         let msg = format!("{:?}", frame);
                         logger.add(&msg);
