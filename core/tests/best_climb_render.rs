@@ -829,7 +829,10 @@ fn echtflug_wiedergabe() {
     // Verteilungen im Zustand Ok: Verlust gesamt / durch Querneigung / durch Versatz, Versatz,
     // Querneigung ist − soll (Grad), Fahrt, Aufwind im Kern, Radius des Aufwinds
     let mut dist: [Vec<f32>; 8] = Default::default();
-    let mut series = String::from("t_s,ok,roh_m,gezeigt_m,radius_m,radius_mittel_m,roll_grad\n");
+    let mut series = String::from(
+        "t_s,ok,roh_m,gezeigt_m,radius_m,radius_mittel_m,roll_grad,verlust,stufe_roh,stufe,\
+         verlust_qn,verlust_versatz,fahrt\n",
+    );
     for (i, line) in text.lines().skip(1).enumerate() {
         let col: Vec<&str> = line.split(',').collect();
         let num = |k: usize| col[k].parse::<f32>().expect("Zahl");
@@ -852,16 +855,23 @@ fn echtflug_wiedergabe() {
         );
         // Schaltabstände wie im Gerät
         let raw_shift = adv.shift_m;
+        let raw_level = adv.level;
         settle(&prev, &mut adv);
         series.push_str(&format!(
-            "{},{},{:.1},{:.1},{:.1},{:.1},{:.1}\n",
+            "{},{},{:.1},{:.1},{:.1},{:.1},{:.1},{:.3},{},{},{:.3},{:.3},{}\n",
             num(0),
             (adv.status == Status::Ok) as u8,
             raw_shift,
             adv.shift_m,
             adv.radius,
             adv.radius_shift,
-            num(2) / DEG
+            num(2) / DEG,
+            adv.loss,
+            raw_level as u8,
+            adv.level as u8,
+            adv.loss_bank,
+            adv.loss_shift,
+            adv.stall_warning as u8
         ));
         let follows = num(0) - prev_t <= 1.5 && prev.status == Status::Ok;
         if adv.status == Status::Ok {
@@ -927,6 +937,14 @@ fn echtflug_wiedergabe() {
         assert!(
             jump_shift <= max,
             "Kernabstand springt {jump_shift}-mal über 50 m, erlaubt {max}"
+        );
+    }
+    // Obergrenze für Wechsel der Ampelstufe, wenn der Aufrufer eine nennt
+    if let Ok(max) = std::env::var("BC_ECHT_AMPEL_MAX") {
+        let max: u32 = max.parse().expect("Zahl");
+        assert!(
+            level_changes <= max,
+            "Ampel wechselt {level_changes}-mal, erlaubt {max}"
         );
     }
     if !dist[0].is_empty() {

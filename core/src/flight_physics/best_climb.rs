@@ -58,6 +58,11 @@ pub const SHIFT_NOW_HALF_WIDTH: f32 = 25.0 * DEG;
 /// Schaltabstand der Ampel in m/s: eine Stufe wechselt erst, wenn der Verlust ihre Grenze um
 /// diesen Betrag überschritten hat
 pub const LEVEL_HYST: f32 = 0.02;
+/// Verweildauer der Ampelstufe in 100-ms-Takten: Die Stufe wechselt erst, wenn die gezeigte so
+/// lange nicht mehr gilt. Der Verlust folgt der Querneigung des Augenblicks und ändert sich im
+/// Flug von Sekunde zu Sekunde um mehr als den Abstand der Stufen; ein größerer Schaltabstand
+/// hilft dagegen kaum. Gilt nur für die Ampelstufe, nicht für Überziehwarnung und Zahlen.
+pub const LEVEL_CONFIRM_TICKS: u32 = 30;
 /// Ein gezeigter Kernpfeil bleibt, bis die Verlagerung unter diesen Wert fällt
 pub const SHIFT_HOLD_M: f32 = 10.0;
 /// „Jetzt aufrichten“ bleibt, bis die Nase so weit am Kern vorbei ist
@@ -515,6 +520,10 @@ pub struct Advice {
     pub loss_bank: f32,
     pub loss_shift: f32,
     pub level: Level,
+    /// Die Rechnung verlangt eine andere Stufe als die gezeigte, seit `level_since`; nur
+    /// [`settle`] setzt beides
+    pub level_pending: bool,
+    pub level_since: u32,
     pub stall_warning: bool,
     /// Die Verlagerung ist groß genug für einen Kernpfeil
     pub has_shift: bool,
@@ -585,7 +594,8 @@ fn smooth_shift(prev: &Advice, adv: &mut Advice) {
 }
 
 /// Beruhigt, was die Anzeige schaltet: Ampelstufe, Kernpfeil, „jetzt aufrichten“ und die beiden
-/// Zahlen wechseln gegenüber der vorigen Empfehlung `prev` erst mit Schaltabstand. Die
+/// Zahlen wechseln gegenüber der vorigen Empfehlung `prev` erst mit Schaltabstand, die
+/// Ampelstufe zusätzlich erst nach [`LEVEL_CONFIRM_TICKS`]. Die
 /// Messwerte selbst (Querneigung, Verlust, Verlagerung) bleiben unverzögert.
 pub fn settle(prev: &Advice, adv: &mut Advice) {
     if prev.status != Status::Ok || adv.status != Status::Ok || prev.turn_right != adv.turn_right {
@@ -623,6 +633,20 @@ pub fn settle(prev: &Advice, adv: &mut Advice) {
             Level::Unknown => (LOSS_GREEN, LOSS_YELLOW),
         };
         adv.level = level_of(adv.loss, green, yellow);
+        // Verweildauer: gezählt wird ab dem Verlassen der gezeigten Stufe, gleich wohin; so
+        // ist die Verzögerung eines bleibenden Wechsels auf LEVEL_CONFIRM_TICKS begrenzt
+        if adv.level != prev.level && prev.level != Level::Unknown {
+            let since = if prev.level_pending {
+                prev.level_since
+            } else {
+                adv.tick
+            };
+            if adv.tick.wrapping_sub(since) < LEVEL_CONFIRM_TICKS {
+                adv.level = prev.level;
+                adv.level_pending = true;
+                adv.level_since = since;
+            }
+        }
     }
     if prev.has_shift {
         adv.has_shift = adv.shift_m >= SHIFT_HOLD_M;
@@ -1673,18 +1697,37 @@ mod tests {
             assert_eq!(raw_changes, 39, "{name}: der Fall zittert nicht");
             assert!(changes <= 1, "{name}: {changes} Wechsel");
         }
-        // Ein echter Wechsel wirkt sofort
+        // Ein echter Wechsel wirkt sofort – bis auf die Ampelstufe, die ihre Verweildauer
+        // abwartet: einen Takt vor deren Ablauf steht noch die alte Stufe, danach die neue
         let prev = ok(0.05, 5.0, 90.0, 40.0);
         let mut a = ok(0.40, 60.0, 5.0, 47.0);
+        a.tick = 1000;
         settle(&prev, &mut a);
         assert_eq!(
             (a.level, a.has_shift, a.shift_now, a.bank_opt_deg, a.loss_dm),
-            (Level::Red, true, true, 47, 4)
+            (Level::Green, true, true, 47, 4)
         );
-        // Grenzen des Schaltabstands
-        let mut a = ok(LOSS_GREEN + LEVEL_HYST + 0.001, 30.0, 90.0, 40.0);
-        settle(&ok(0.05, 30.0, 90.0, 40.0), &mut a);
-        assert_eq!(a.level, Level::Yellow);
+        assert!(a.level_pending && a.level_since == 1000);
+        for (tick, level) in [(1029, Level::Green), (1030, Level::Red)] {
+            let mut b = ok(0.40, 60.0, 5.0, 47.0);
+            b.tick = tick;
+            settle(&a, &mut b);
+            assert_eq!(b.level, level, "Takt {tick}");
+            assert_eq!(b.level_pending, level == Level::Green);
+        }
+        // Grenzen des Schaltabstands (nach Ablauf der Verweildauer)
+        for (loss, level) in [
+            (LOSS_GREEN + LEVEL_HYST + 0.001, Level::Yellow),
+            (LOSS_GREEN + LEVEL_HYST - 0.001, Level::Green),
+        ] {
+            let mut prev = ok(0.05, 30.0, 90.0, 40.0);
+            (prev.level_pending, prev.level_since) = (true, 500);
+            let mut a = ok(loss, 30.0, 90.0, 40.0);
+            a.tick = 530;
+            settle(&prev, &mut a);
+            assert_eq!(a.level, level);
+            assert!(!a.level_pending);
+        }
         let mut a = ok(0.3, SHIFT_HOLD_M - 0.1, 0.0, 40.0);
         settle(&ok(0.3, 30.0, 0.0, 40.0), &mut a);
         assert!(!a.has_shift && !a.shift_now);
@@ -1698,6 +1741,11 @@ mod tests {
         prev.level = Level::Unknown;
         settle(&prev, &mut a);
         assert_eq!(a.level, Level::Unknown);
+        // Stand die Ampel aus, gilt die neue Stufe ohne Verweildauer
+        let mut a = ok(0.3, 30.0, 90.0, 40.0);
+        a.tick = 700;
+        settle(&prev, &mut a);
+        assert_eq!((a.level, a.level_pending), (Level::Red, false));
         // Nach einer Unterbrechung, anderem Drehsinn oder neuem Radius-Merker zählt nur der neue Wert
         for prev in [
             Advice::default(),
