@@ -16,7 +16,9 @@
 //! skaliert. Winkel laufen im Uhrzeigersinn ab „oben“.
 
 use crate::{
-    flight_physics::best_climb::{clampf, sqrt, tan, Advice, Level, Status, CONFIDENCE_MIN, DEG},
+    flight_physics::best_climb::{
+        clampf, sqrt, tan, Advice, Level, Status, Trend, CONFIDENCE_MIN, DEG,
+    },
     model::CoreModel,
     utils::Colors,
     CoreError, DrawImage,
@@ -132,6 +134,9 @@ pub enum Tone {
     Facet,
     /// Hof um den Zielkreis
     Glow,
+    /// Eigener Kreis und Zielkreis der Draufsicht
+    Own,
+    Target,
 }
 
 const GRAYS: [(f32, Colors); 8] = [
@@ -187,6 +192,8 @@ pub fn shade(tone: Tone, coverage: f32) -> Option<Colors> {
         Tone::GreenFill => (&GREEN_FILL, 1.0),
         Tone::Shadow => (&GRAYS, 0.50),
         Tone::Glow => (&GRAYS, 0.12),
+        Tone::Own => (&GRAYS, 0.34),
+        Tone::Target => (&GRAYS, 0.72),
         Tone::BlueLight => (&[(0.5, Colors::LightSkyBlue)], 1.0),
         Tone::GreenLight => (&[(0.5, Colors::PaleGreen)], 1.0),
         Tone::Facet => (&[(0.5, Colors::Gainsboro)], 1.0),
@@ -1011,7 +1018,7 @@ where
     } else {
         (c, cy)
     };
-    cv.arc(c, cy, r, (1.4 * u).max(0.7), 0.0, TAU, Tone::Dim)?;
+    cv.arc(c, cy, r, (1.4 * u).max(0.7), 0.0, TAU, Tone::Own)?;
     if has_shift {
         let ratio = if adv.r_known {
             clampf(tan(adv.bank.abs()) / tan(adv.bank_opt).max(0.1), 0.78, 1.25)
@@ -1022,14 +1029,22 @@ where
             // weicher Hof unter dem Zielkreis
             cv.arc(kx, ky, r * ratio, (3.6 * u).max(1.6), 0.0, TAU, Tone::Glow)?;
         }
-        cv.arc(kx, ky, r * ratio, (1.9 * u).max(0.8), 0.0, TAU, Tone::Mid)?;
+        cv.arc(
+            kx,
+            ky,
+            r * ratio,
+            (1.9 * u).max(0.8),
+            0.0,
+            TAU,
+            Tone::Target,
+        )?;
     }
     glider(&mut cv, c - side * r, cy, u, look.shading)?;
     if has_shift {
         arrow(&mut cv, (c, cy), (kx, ky), u, adv.shift_now, look.shading)?;
     } else {
         // Kreis sitzt: Zielmarke in der Mitte
-        cv.arc(c, cy, 11.0 * u, (1.5 * u).max(0.7), 0.0, TAU, Tone::Mid)?;
+        cv.arc(c, cy, 11.0 * u, (1.5 * u).max(0.7), 0.0, TAU, Tone::Target)?;
         cv.disc(c, cy, 4.5 * u, Tone::White)?;
     }
     cv.h = full_h;
@@ -1044,6 +1059,12 @@ where
     };
     let s = fmt_num(&mut buf, shift_rounded, false, prefix);
     let right = text(cv.raw()?, look.main, s, c - 8.0 * u, main_y, color)?;
+    if adv.r_known && has_shift {
+        // Tendenz des Abstands links neben der Zahl
+        let left = 2.0 * ((c - 8.0 * u) as i32) as f32 - right as f32;
+        let ty = main_y - 0.5 * look.main.get_ascent() as f32;
+        trend_mark(&mut cv, adv.trend, (left - 26.0 * u, ty), 9.0 * u, 1.6 * u)?;
+    }
     look.label.render_aligned(
         "m",
         Point::new(right + (5.0 * u) as i32, main_y as i32),
@@ -1170,6 +1191,35 @@ where
         ),
         Level::Unknown => Ok(()),
     }
+}
+
+/// Tendenz des Kernabstands als Form: zwei Winkel, die aufeinander zeigen (der Kern kommt
+/// näher) oder auseinander (er entfernt sich). Ohne Tendenz steht nichts da.
+fn trend_mark<D>(
+    cv: &mut Canvas<D>,
+    trend: Trend,
+    (x, y): (f32, f32),
+    h: f32,
+    u: f32,
+) -> Result<(), CoreError>
+where
+    D: DrawTarget<Color = Colors, Error = CoreError>,
+{
+    // `h` ist die halbe Höhe; Tiefe eines Winkels und halber Abstand der beiden Winkel
+    let (d, g) = ((4.0 * u).max(3.0), (3.0 * u).max(2.0));
+    // Lage der Spitze und der Schenkelenden, von der Mitte aus
+    let (apex, ends) = match trend {
+        Trend::Steady => return Ok(()),
+        Trend::Closer => (g, g + d),
+        Trend::Farther => (g + d, g),
+    };
+    let hw = (0.9 * u).max(0.75);
+    for sgn in [-1.0f32, 1.0] {
+        for dy in [-h, h] {
+            cv.line(x + sgn * apex, y, x + sgn * ends, y + dy, hw, Tone::White)?;
+        }
+    }
+    Ok(())
 }
 
 /// Kernpfeil: gefüllt in der Larus-Pfeilfarbe, weißer Rand, schwarzer Saum gegen die Kreise
@@ -1457,7 +1507,7 @@ where
     let label_y = cy + COMPACT_SIDE.1 * u;
     let value_y = label_y + look.value.get_ascent() as f32 + 4.0 * u;
     let full_h = cv.h;
-    cv.h = full_h.min((label_y - look.label.get_ascent() as f32 - 2.0 * u) as i32);
+    cv.h = full_h.min((label_y - look.label.get_ascent() as f32 - (3.0 * u).max(2.0)) as i32);
     let us = 0.62 * u;
     let scale = pr / adv.radius.max(1.0);
     let k = if adv.r_known {
@@ -1470,15 +1520,18 @@ where
         F32Ext::cos(adv.shift_bearing),
     );
     let has_shift = adv.has_shift && k.is_finite() && sb.is_finite();
-    cv.arc(cx, py, pr, (1.2 * u).max(0.7), 0.0, TAU, Tone::Dim)?;
+    cv.arc(cx, py, pr, (1.2 * u).max(0.7), 0.0, TAU, Tone::Own)?;
+    let (kx, ky) = (cx + k * sb, py - k * cb);
+    if has_shift {
+        cv.arc(kx, ky, pr, (1.5 * u).max(0.8), 0.0, TAU, Tone::Target)?;
+    }
+    // Das Flugzeug liegt über beiden Kreisen, der Pfeil über allem
     glider(&mut cv, cx - side * pr, py, us, shading)?;
     if has_shift {
-        let (kx, ky) = (cx + k * sb, py - k * cb);
-        cv.arc(kx, ky, pr, (1.5 * u).max(0.8), 0.0, TAU, Tone::Mid)?;
         arrow(&mut cv, (cx, py), (kx, ky), us, adv.shift_now, shading)?;
     } else {
         // Kreis sitzt: Zielmarke in der Mitte
-        cv.arc(cx, py, 8.0 * u, (1.3 * u).max(0.7), 0.0, TAU, Tone::Mid)?;
+        cv.arc(cx, py, 8.0 * u, (1.3 * u).max(0.7), 0.0, TAU, Tone::Target)?;
         cv.disc(cx, py, 3.5 * u, Tone::White)?;
     }
 
@@ -1487,8 +1540,16 @@ where
 
     // Soll-Querneigung links, Verlust rechts
     let d = cv.raw()?;
-    text(d, look.label, "SOLL", lx, label_y, Colors::DarkGray)?;
-    text(d, look.label, "VERLUST", rx, label_y, Colors::DarkGray)?;
+    let soll_end = text(d, look.label, "SOLL", lx, label_y, Colors::DarkGray)?;
+    let loss_end = text(d, look.label, "VERLUST", rx, label_y, Colors::DarkGray)?;
+    if adv.r_known && has_shift {
+        // Tendenz des Kernabstands: frei zwischen den beiden Beschriftungen
+        let loss_start = 2.0 * (rx as i32) as f32 - loss_end as f32;
+        let ty = label_y - 0.5 * look.label.get_ascent() as f32;
+        let th = (0.5 * look.label.get_ascent() as f32 - 0.5).max(3.5);
+        let tx = 0.5 * (soll_end as f32 + loss_start);
+        trend_mark(&mut cv, adv.trend, (tx, ty), th, u)?;
+    }
     if adv.r_known {
         let mut buf = [0u8; 8];
         let s = fmt_num(&mut buf, adv.bank_opt_deg as i32, false, None);

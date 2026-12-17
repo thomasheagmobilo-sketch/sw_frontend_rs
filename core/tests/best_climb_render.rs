@@ -728,6 +728,61 @@ fn fahrt_marke_getrennt_vom_kernabstand() {
     }
 }
 
+/// Eigene Seite: die Tendenz steht als Form links neben dem Kernabstand, frei und nur bei
+/// belastbarem Abstand mit Kernpfeil. Verglichen wird nur hell/dunkel.
+#[test]
+fn tendenz_neben_dem_kernabstand() {
+    let all = scenes();
+    let lit = |adv: &Advice| -> Vec<bool> {
+        render(adv).px.iter().map(|c| *c != Colors::Black).collect()
+    };
+    let mut probes = 0;
+    for (name, base) in &all {
+        let none = lit(base);
+        let shown = base.status == Status::Ok && base.has_shift && base.r_known;
+        let mut marks = Vec::new();
+        for trend in [Trend::Closer, Trend::Farther] {
+            let with = lit(&Advice { trend, ..*base });
+            let mark: Vec<bool> = with.iter().zip(&none).map(|(a, b)| a != b).collect();
+            let n = mark.iter().filter(|b| **b).count();
+            if !shown {
+                assert_eq!(n, 0, "{name} {trend:?}: Marke ohne Grund");
+                continue;
+            }
+            assert!((60..400).contains(&n), "{name} {trend:?}: {n} Bildpunkte");
+            for (i, _) in mark.iter().enumerate().filter(|(_, b)| **b) {
+                assert!(!none[i], "{name} {trend:?}: überdeckt");
+                for d in 1..=4 {
+                    for j in [i - d, i + d, i - d * W, i + d * W] {
+                        assert!(
+                            mark[j] || !none[j],
+                            "{name} {trend:?}: berührt die Umgebung"
+                        );
+                    }
+                }
+            }
+            marks.push(mark);
+        }
+        if shown {
+            probes += 1;
+            let diff = marks[0]
+                .iter()
+                .zip(&marks[1])
+                .filter(|(a, b)| a != b)
+                .count();
+            assert!(
+                diff >= 40,
+                "{name}: Formen unterscheiden sich nur in {diff}"
+            );
+        }
+    }
+    assert!(probes >= 4, "nur {probes} Szenen mit Kernpfeil");
+    for (tag, trend) in [("naeher", Trend::Closer), ("weiter", Trend::Farther)] {
+        let (_, base) = all.iter().find(|(n, _)| n.starts_with("06")).unwrap();
+        render(&Advice { trend, ..*base }).save(&format!("tendenz_{tag}"));
+    }
+}
+
 /// Wiedergabe aufgezeichneter Sensor-Frames (1 Hz): `BC_ECHTFLUG` nennt eine CSV-Datei mit den
 /// Spalten `t_s,yaw_rad,roll_rad,tas_ms,…,can` (letzte Spalte: die 8 Byte des Frames 0x12c als
 /// Hex). Ohne die Variable tut der Test nichts. Geprüft wird, dass jede Zeile gezeichnet werden

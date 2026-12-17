@@ -52,6 +52,10 @@ pub const SHIFT_HOLD_M: f32 = 10.0;
 pub const SHIFT_NOW_HOLD_HALF_WIDTH: f32 = 32.0 * DEG;
 /// Eine gezeigte Zahl wechselt erst, wenn der Wert so weit (in Anzeigeschritten) von ihr weg ist
 pub const NUMBER_HOLD: f32 = 0.75;
+/// Tendenz des Kernabstands: erst eine Änderung um so viele Meter gilt als Schritt
+pub const TREND_STEP_M: f32 = 10.0;
+/// Ohne weiteren Schritt erlischt die Tendenz nach so vielen Empfehlungen (10 Hz: 6 s)
+pub const TREND_HOLD_TICKS: u8 = 60;
 
 // ------------------------------------------------------------------ Rechenhilfen
 //
@@ -432,6 +436,16 @@ pub enum Level {
     Red,
 }
 
+/// Tendenz des Kernabstands
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Trend {
+    #[default]
+    Steady,
+    /// Der Kern kommt näher: die Verlagerung wird kleiner
+    Closer,
+    Farther,
+}
+
 /// Flugzustand, wie ihn das Display vom Sensor kennt
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct FlightState {
@@ -477,6 +491,11 @@ pub struct Advice {
     /// Gezeigte Zahlen: Soll-Querneigung in Grad, Verlust in Zehntel m/s
     pub bank_opt_deg: i16,
     pub loss_dm: i16,
+    /// Tendenz des Kernabstands; nur [`settle`] setzt sie
+    pub trend: Trend,
+    /// Abstand beim letzten Schritt der Tendenz und Empfehlungen seither
+    pub trend_ref_m: f32,
+    pub trend_age: u8,
 }
 
 fn level_of(loss: f32, green: f32, yellow: f32) -> Level {
@@ -507,6 +526,25 @@ pub fn settle(prev: &Advice, adv: &mut Advice) {
         || prev.r_known != adv.r_known
     {
         return;
+    }
+    // Tendenz des Kernabstands: ein Schritt zählt erst ab TREND_STEP_M gegenüber dem Abstand
+    // beim letzten Schritt. Zittern unterhalb davon ändert nichts, eine Umkehr braucht den
+    // ganzen Schritt in Gegenrichtung. Ohne belastbaren Abstand gibt es keine Tendenz.
+    if adv.r_known {
+        let step = adv.shift_m - prev.trend_ref_m;
+        if step.abs() >= TREND_STEP_M {
+            adv.trend = if step < 0.0 {
+                Trend::Closer
+            } else {
+                Trend::Farther
+            };
+        } else {
+            adv.trend_ref_m = prev.trend_ref_m;
+            adv.trend_age = prev.trend_age.saturating_add(1);
+            if adv.trend_age < TREND_HOLD_TICKS {
+                adv.trend = prev.trend;
+            }
+        }
     }
     if adv.level != Level::Unknown {
         let (green, yellow) = match prev.level {
@@ -606,6 +644,7 @@ pub fn advise(
     adv.shift_ahead = shift_ahead;
     adv.shift_m = shift_m;
     adv.shift_bearing = shift_bearing;
+    adv.trend_ref_m = shift_m;
     adv.has_shift = shift_m >= SHIFT_MIN_M;
     adv.shift_now = adv.has_shift && shift_bearing.abs() < SHIFT_NOW_HALF_WIDTH;
     adv.bank = fs.roll;
@@ -1371,6 +1410,122 @@ mod tests {
     }
 
     // ---------------------------------------------------------- ruhige Anzeige
+
+    /// Empfehlung mit Kernabstand `shift_m`, wie `advise` sie liefert (Tendenz noch offen)
+    fn with_shift(shift_m: f32) -> Advice {
+        Advice {
+            status: Status::Ok,
+            r_known: true,
+            turn_right: true,
+            shift_m,
+            trend_ref_m: shift_m,
+            has_shift: shift_m >= SHIFT_MIN_M,
+            ..Advice::default()
+        }
+    }
+
+    /// Spielt Abstände durch `settle`; liefert die Tendenz je Takt
+    fn trends(prev: &mut Advice, shifts: impl Iterator<Item = f32>) -> Vec<Trend> {
+        shifts
+            .map(|m| {
+                let mut a = with_shift(m);
+                settle(prev, &mut a);
+                *prev = a;
+                a.trend
+            })
+            .collect()
+    }
+
+    fn switches(t: &[Trend]) -> usize {
+        t.windows(2).filter(|w| w[0] != w[1]).count()
+    }
+
+    /// Die Tendenz des Kernabstands folgt einer echten Änderung und bleibt bei Zittern still.
+    #[test]
+    fn tendenz_des_kernabstands() {
+        // Zittern mit 8 m Hub um 50 m: die rohe Richtung wechselt jeden Takt, die Tendenz nie
+        let mut prev = with_shift(50.0);
+        let jitter = |k: usize| if k % 2 == 0 { 4.0 } else { -4.0 };
+        let t = trends(&mut prev, (0..200).map(|k| 50.0 + jitter(k)));
+        assert!(
+            t.iter().all(|x| *x == Trend::Steady),
+            "Zittern zeigt Tendenz"
+        );
+
+        // Annäherung 80 → 30 m mit 0,5 m je Takt, dazu ±3 m Zittern: genau ein Wechsel
+        let mut prev = with_shift(80.0);
+        let t = trends(
+            &mut prev,
+            (0..100).map(|k| 80.0 - 0.5 * k as f32 + 0.75 * jitter(k)),
+        );
+        assert_eq!(switches(&t), 1, "{t:?}");
+        assert_eq!(t[0], Trend::Steady);
+        assert_eq!(t[99], Trend::Closer);
+        let first = t.iter().position(|x| *x == Trend::Closer).unwrap();
+        assert!(
+            (10..=30).contains(&first),
+            "Tendenz erst nach {first} Takten"
+        );
+
+        // Der Abstand bleibt stehen: die Tendenz erlischt nach der Haltezeit, nicht vorher
+        let rest = prev.shift_m;
+        let age = prev.trend_age as usize;
+        let t = trends(&mut prev, (0..100).map(|_| rest));
+        let off = t.iter().position(|x| *x == Trend::Steady).unwrap();
+        assert_eq!(off + 1 + age, TREND_HOLD_TICKS as usize);
+        assert_eq!(switches(&t), 0 + 1);
+
+        // Umkehr: erst der ganze Schritt in Gegenrichtung schaltet um
+        let mut prev = with_shift(60.0);
+        let t = trends(&mut prev, [49.0, 58.5, 49.5, 58.9, 59.1, 70.0].into_iter());
+        assert_eq!(
+            t,
+            [
+                Trend::Closer,
+                Trend::Closer,
+                Trend::Closer,
+                Trend::Closer,
+                Trend::Farther,
+                Trend::Farther
+            ]
+        );
+
+        // Ohne belastbaren Abstand, nach einem Wechsel der Kreisrichtung und nach einer
+        // Lücke in der Empfehlung beginnt die Tendenz neu
+        let closer = prev;
+        assert_eq!(closer.trend, Trend::Farther);
+        let mut a = with_shift(200.0);
+        a.r_known = false;
+        settle(&closer, &mut a);
+        assert_eq!(a.trend, Trend::Steady);
+        // auch dann nicht, wenn der Abstand schon vorher nicht belastbar war
+        let mut before = with_shift(60.0);
+        before.r_known = false;
+        let mut a = with_shift(200.0);
+        a.r_known = false;
+        settle(&before, &mut a);
+        assert_eq!(a.trend, Trend::Steady);
+        let mut a = with_shift(200.0);
+        a.turn_right = false;
+        settle(&closer, &mut a);
+        assert_eq!((a.trend, a.trend_ref_m), (Trend::Steady, 200.0));
+        let mut a = with_shift(200.0);
+        settle(&Advice::default(), &mut a);
+        assert_eq!((a.trend, a.trend_ref_m), (Trend::Steady, 200.0));
+        // advise selbst setzt nie eine Tendenz
+        let m = msg(3.0, 110.0, 150.0, 40.0);
+        let fs = FlightState {
+            roll: 40.0 * DEG,
+            heading: 0.0,
+            tas: 26.0,
+        };
+        let adv = advise(&rx(m), 101, Some(&POLAR), &fs);
+        assert_eq!(adv.status, Status::Ok);
+        assert_eq!(
+            (adv.trend, adv.trend_ref_m, adv.trend_age),
+            (Trend::Steady, adv.shift_m, 0)
+        );
+    }
 
     /// Ein Wert, der um eine Schaltgrenze zittert, lässt die Anzeige nicht mitzittern; ein
     /// echter Wechsel kommt im selben Takt durch.

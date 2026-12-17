@@ -98,8 +98,9 @@ fn sim_vergleich() {
     let end = frames.last().unwrap().0 + LEAD_MS;
     let mut next = 0;
     let mut polar_frames = 0;
-    let mut last_shown: Option<[(i32, i32); 5]> = None;
-    let mut switches = [(0u32, 0u32); 5];
+    let mut last_shown: Option<[(i32, i32); 6]> = None;
+    let mut switches = [(0u32, 0u32); 6];
+    let mut last_shift_m = 0.0f32;
     let mut ok_samples = 0u32;
     // Der Simulator zeichnet etwa alle 30 ms; die Vario-Nadel läuft über diese Aufrufe nach
     let mut view = CoreView::new(Screen::<480, 480>::new(), &cm);
@@ -131,11 +132,14 @@ fn sim_vergleich() {
                 ),
                 ((a.bank_opt / DEG + 0.5) as i32, a.bank_opt_deg as i32),
                 ((a.loss * 10.0 + 0.5) as i32, a.loss_dm as i32),
+                // Tendenz des Kernabstands: roh die Richtung der Änderung seit dem letzten Takt
+                ((a.shift_m < last_shift_m) as i32, a.trend as i32),
             ];
+            last_shift_m = a.shift_m;
             if a.status == Status::Ok {
                 ok_samples += 1;
                 if let Some(last) = last_shown {
-                    for k in 0..5 {
+                    for k in 0..6 {
                         switches[k].0 += (now[k].0 != last[k].0) as u32;
                         switches[k].1 += (now[k].1 != last[k].1) as u32;
                     }
@@ -164,13 +168,14 @@ fn sim_vergleich() {
     }
     let adv = cm.calculated.best_climb;
     println!(
-        "wechsel in {:.0} s Empfehlung (roh/gezeigt): ampel {:?} pfeil {:?} jetzt {:?} soll {:?} verlust {:?}",
+        "wechsel in {:.0} s Empfehlung (roh/gezeigt): ampel {:?} pfeil {:?} jetzt {:?} soll {:?} verlust {:?} tendenz {:?}",
         ok_samples as f32 / 10.0,
         switches[0],
         switches[1],
         switches[2],
         switches[3],
-        switches[4]
+        switches[4],
+        switches[5]
     );
     let polar = cc.polar.circle_polar();
     println!("polare {polar:?} gesendet {polar_frames}");

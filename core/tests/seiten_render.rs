@@ -44,6 +44,16 @@ fn mitte_ueberdeckt_nichts() {
 }
 
 #[test]
+fn mitte_tendenz_als_form() {
+    check_trend::<480, 480>(&DEVICE_CONST, "v2");
+}
+
+#[test]
+fn mitte_kreise_hell() {
+    check_circles::<480, 480>(&DEVICE_CONST, "v2");
+}
+
+#[test]
 fn vario_seite_zeichnet() {
     let mut cm = circling_model();
     let fb = draw(&mut cm);
@@ -636,4 +646,67 @@ fn alter_sensor_zeigt_keine_daten() {
     let (status, was_ok, _) = old_sensor(2, 8_000);
     assert!(was_ok, "Empfehlung kam nie, Probe taugt nicht");
     assert!(status == Status::NoData, "Empfehlung bleibt stehen");
+}
+
+/// Die Tendenz des Kernabstands über den ganzen Rechenweg: der Kern rückt 20 s lang näher,
+/// bleibt 14 s stehen und entfernt sich dann. Die Querneigung zittert dabei um ±1°, so dass die
+/// rohe Richtung der Änderung fast jeden Takt wechselt; die gezeigte Tendenz wechselt nur an den
+/// drei echten Übergängen.
+#[test]
+fn controller_zeigt_tendenz() {
+    let mut cm = circling_model();
+    cm.config.center_circling = CenterView::BestClimb;
+    let (mut cc, _c_idle, _p_pers, _c_tx) = controller!(&mut cm);
+    let (mut raw_changes, mut changes) = (0, 0);
+    let mut last: Option<(f32, bool, Trend)> = None;
+    let mut seen = Vec::new();
+    for ms in 1..=52_000u32 {
+        if ms % 100 == 0 {
+            let t = ms as f32 * 0.001;
+            let jitter: f32 = if (ms / 100) % 2 == 0 { 1.0 } else { -1.0 };
+            cm.sensor.euler_roll = (40.0 + jitter).deg();
+            cm.sensor.euler_yaw = 0.0_f32.deg();
+            cm.sensor.turn_rate = 0.3.rad_s();
+            let ahead = if t < 20.0 {
+                90.0 - 3.0 * t
+            } else if t < 34.0 {
+                30.0
+            } else {
+                30.0 + 3.0 * (t - 34.0)
+            };
+            let tick = cm.control.alive_ticks;
+            cm.sensor
+                .thermal
+                .receive(msg(40.0 * DEG, 26.0, (0.0, ahead), (ms / 100) as u8), tick);
+        }
+        cc.tick_1ms(ms as u16, &mut cm);
+        if ms % 100 == 50 {
+            let a = cm.calculated.best_climb;
+            if a.status != Status::Ok {
+                last = None;
+                continue;
+            }
+            if let Some((m, down, trend)) = last {
+                let now_down = a.shift_m < m;
+                raw_changes += (now_down != down) as u32;
+                changes += (a.trend != trend) as u32;
+                last = Some((a.shift_m, now_down, a.trend));
+            } else {
+                last = Some((a.shift_m, false, a.trend));
+            }
+            seen.push((ms, a.trend));
+        }
+    }
+    println!("Tendenz: Wechsel roh {raw_changes}, gezeigt {changes}");
+    assert!(
+        raw_changes >= 100,
+        "nur {raw_changes} rohe Wechsel, Probe taugt nicht"
+    );
+    let at = |t_ms: u32| seen.iter().find(|s| s.0 >= t_ms).unwrap().1;
+    assert_eq!(at(12_000), Trend::Closer);
+    assert_eq!(at(19_000), Trend::Closer);
+    assert_eq!(at(33_000), Trend::Steady);
+    assert_eq!(at(45_000), Trend::Farther);
+    assert_eq!(at(51_000), Trend::Farther);
+    assert!((3..=4).contains(&changes), "gezeigt {changes} Wechsel");
 }

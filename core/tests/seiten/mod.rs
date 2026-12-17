@@ -189,7 +189,139 @@ pub fn scenes() -> Vec<(&'static str, Advice)> {
             "c_enger_bart_links",
             scene_in(60.0, -50.0, 27.0, (20.0, 20.0)),
         ),
+        (
+            "d_kern_kommt_naeher",
+            Advice {
+                trend: Trend::Closer,
+                ..scene(b, 26.0, (-70.0, 70.0))
+            },
+        ),
+        (
+            "e_kern_entfernt_sich",
+            Advice {
+                trend: Trend::Farther,
+                ..scene(-b, 26.0, (30.0, -50.0))
+            },
+        ),
     ]
+}
+
+/// Hell/Dunkel-Bild der Vario-Seite mit der Mitte „Best Climb“ im Flug
+fn lit_page<const WD: usize, const HT: usize>(
+    device: &'static DeviceConst,
+    adv: &Advice,
+) -> Vec<bool> {
+    let mut cm = circling_model_of(device);
+    cm.config.center_circling = CenterView::BestClimb;
+    cm.calculated.best_climb = *adv;
+    if adv.status == Status::Ok {
+        cm.sensor.euler_roll = adv.bank.rad();
+        if !adv.turn_right {
+            cm.control.circling_direction = CirclingDirection::Left;
+        }
+    }
+    draw_on::<WD, HT>(&mut cm)
+        .px
+        .iter()
+        .map(|c| *c != Colors::Black)
+        .collect()
+}
+
+/// Die Tendenz des Kernabstands steht als Form da (zwei Winkel, aufeinander zu oder auseinander),
+/// frei zwischen den Beschriftungen, und nur bei einer Empfehlung mit belastbarem Abstand und
+/// Kernpfeil. Verglichen wird nur hell/dunkel. Liefert den kleinsten Abstand zur Umgebung.
+pub fn check_trend<const WD: usize, const HT: usize>(device: &'static DeviceConst, tag: &str) {
+    let all = scenes();
+    let mut probes = 0;
+    for (name, base) in all.iter().filter(|s| s.1.has_shift && s.1.r_known) {
+        probes += 1;
+        let none = lit_page::<WD, HT>(
+            device,
+            &Advice {
+                trend: Trend::Steady,
+                ..*base
+            },
+        );
+        let mut marks = Vec::new();
+        for trend in [Trend::Closer, Trend::Farther] {
+            let with = lit_page::<WD, HT>(device, &Advice { trend, ..*base });
+            let mark: Vec<bool> = with.iter().zip(&none).map(|(a, b)| a != b).collect();
+            let n = mark.iter().filter(|b| **b).count();
+            assert!(
+                (16..160).contains(&n),
+                "{tag} {name} {trend:?}: Marke mit {n} Bildpunkten"
+            );
+            let (mut x0, mut x1, mut y0, mut y1) = (WD, 0, HT, 0);
+            for (i, _) in mark.iter().enumerate().filter(|(_, b)| **b) {
+                let (x, y) = (i % WD, i / WD);
+                (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+                // die Marke überdeckt nichts und hält 2 Bildpunkte Abstand zu allem anderen
+                assert!(!none[i], "{tag} {name} {trend:?}: überdeckt bei ({x}, {y})");
+                for d in 1..=2 {
+                    for j in [i - d, i + d, i - d * WD, i + d * WD] {
+                        assert!(
+                            mark[j] || !none[j],
+                            "{tag} {name} {trend:?}: berührt die Umgebung bei ({x}, {y})"
+                        );
+                    }
+                }
+            }
+            // lesbare Größe: mindestens 7 Bildpunkte hoch und 8 breit
+            assert!(
+                y1 - y0 >= 6 && x1 - x0 >= 7,
+                "{tag} {name} {trend:?}: nur {} × {}",
+                x1 - x0 + 1,
+                y1 - y0 + 1
+            );
+            marks.push((mark, (x0, x1, y0, y1)));
+        }
+        // beide Formen am selben Platz, aber verschieden
+        assert_eq!(marks[0].1, marks[1].1, "{tag} {name}: Platz verschieden");
+        let diff = marks[0]
+            .0
+            .iter()
+            .zip(&marks[1].0)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            diff >= 12,
+            "{tag} {name}: Formen unterscheiden sich nur in {diff}"
+        );
+    }
+    assert!(probes >= 6, "{tag}: nur {probes} Szenen mit Kernpfeil");
+
+    // Aus: ohne Kernpfeil, ohne belastbaren Abstand und in jedem Zustand ohne Empfehlung
+    let mut off = 0;
+    for (name, base) in &all {
+        let variants = [
+            *base,
+            Advice {
+                r_known: false,
+                ..*base
+            },
+        ];
+        for (k, adv) in variants.iter().enumerate() {
+            if adv.status == Status::Ok && adv.has_shift && adv.r_known {
+                continue;
+            }
+            off += 1;
+            let none = lit_page::<WD, HT>(
+                device,
+                &Advice {
+                    trend: Trend::Steady,
+                    ..*adv
+                },
+            );
+            for trend in [Trend::Closer, Trend::Farther] {
+                let with = lit_page::<WD, HT>(device, &Advice { trend, ..*adv });
+                assert!(
+                    with == none,
+                    "{tag} {name} ({k}) {trend:?}: Marke ohne Grund"
+                );
+            }
+        }
+    }
+    assert!(off >= 14, "{tag}: nur {off} Fälle ohne Marke");
 }
 
 fn plain(device: &'static DeviceConst, adv: &Advice) -> CoreModel {
@@ -274,4 +406,76 @@ pub fn check_small<const WD: usize, const HT: usize>(device: &'static DeviceCons
     }
     // Die Probe wäre blind, wenn die Felder nichts zeichneten
     assert!(info1_pixels > 10_000, "{tag}: Info 1 leer ({info1_pixels})");
+}
+
+/// Die Kreise der Draufsicht sind hell genug für Sonne: der eigene Kreis mindestens hellgrau
+/// (DarkGray, 169), der Zielkreis fast weiß (Gainsboro, 220). Gemessen auf den Kreislinien selbst.
+/// Der Kernpfeil liegt weiter über beiden Kreisen.
+pub fn check_circles<const WD: usize, const HT: usize>(device: &'static DeviceConst, tag: &str) {
+    let center = device.sizes.display.center;
+    let u = center.y as f32 / 240.0;
+    let (cx, py, pr) = (center.x as f32, center.y as f32 - 7.0 * u, 33.0 * u);
+    let all = scenes();
+    for k in [0usize, 3, 10] {
+        let (name, adv) = &all[k];
+        assert!(adv.has_shift && adv.r_known);
+        let mut cm = circling_model_of(device);
+        cm.config.center_circling = CenterView::BestClimb;
+        cm.calculated.best_climb = *adv;
+        cm.sensor.euler_roll = adv.bank.rad();
+        if !adv.turn_right {
+            cm.control.circling_direction = CirclingDirection::Left;
+        }
+        let fb = draw_on::<WD, HT>(&mut cm);
+        // hellster Bildpunkt im 3×3-Feld um einen Punkt der Kreislinie
+        let peak = |x: f32, y: f32| -> u8 {
+            let mut best = 0;
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let (px, py) = ((x + 0.5) as i32 + dx, (y + 0.5) as i32 + dy);
+                    let rgb = Rgb888::from(fb.px[py as usize * WD + px as usize]);
+                    if rgb.r() == rgb.g() && rgb.g() == rgb.b() {
+                        best = best.max(rgb.r());
+                    }
+                }
+            }
+            best
+        };
+        let shift = (adv.shift_m * pr / adv.radius).clamp(15.0 * u, 0.72 * pr);
+        let (kx, ky) = (
+            cx + shift * adv.shift_bearing.sin(),
+            py - shift * adv.shift_bearing.cos(),
+        );
+        // nur der obere Halbkreis: unten endet die Draufsicht an der Beschriftung
+        let ring = |mx: f32, my: f32, min: u8| -> usize {
+            (0..36)
+                .filter(|a| {
+                    let a = (*a as f32 * 5.0 + 2.5).to_radians();
+                    peak(mx + pr * a.cos(), my - pr * a.sin()) >= min
+                })
+                .count()
+        };
+        let (own, target) = (ring(cx, py, 165), ring(kx, ky, 215));
+        assert!(
+            own >= 30,
+            "{tag} {name}: eigener Kreis zu dunkel ({own}/36)"
+        );
+        assert!(
+            target >= 30,
+            "{tag} {name}: Zielkreis zu dunkel ({target}/36)"
+        );
+        // der Zielkreis bleibt heller als der eigene
+        let own_bright = ring(cx, py, 215);
+        assert!(own_bright <= 18, "{tag} {name}: Kreise gleich hell");
+        // Der Pfeil steht über den Kreisen: seine blaue Füllung ist da
+        let blue = fb
+            .px
+            .iter()
+            .filter(|c| **c == Colors::DodgerBlue || **c == Colors::LimeGreen)
+            .count();
+        assert!(
+            blue as f32 > 40.0 * u * u,
+            "{tag} {name}: Pfeil fehlt ({blue})"
+        );
+    }
 }

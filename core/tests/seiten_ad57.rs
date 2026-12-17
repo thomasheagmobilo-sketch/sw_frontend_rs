@@ -20,3 +20,13 @@ mod dev_const;
 fn mitte_ueberdeckt_nichts() {
     seiten::check_small::<227, 285>(&dev_const::DEVICE_CONST, "ad57");
 }
+
+#[test]
+fn mitte_tendenz_als_form() {
+    seiten::check_trend::<227, 285>(&dev_const::DEVICE_CONST, "ad57");
+}
+
+#[test]
+fn mitte_kreise_hell() {
+    seiten::check_circles::<227, 285>(&dev_const::DEVICE_CONST, "ad57");
+}
