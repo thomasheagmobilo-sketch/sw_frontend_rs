@@ -3,17 +3,17 @@
 use corelib::{HwVersion, SwVersion};
 
 pub const SW_VERSION: SwVersion = SwVersion {
-    version: [0, 4, 1, 0],
+    version: [0, 4, 1, 1],
 };
 
 #[allow(unused)]
-pub const GIT_COMIT_HASH: &str = "46b69e";
+pub const GIT_COMIT_HASH: &str = "4b62dc";
 
 #[allow(unused)]
-pub const GIT_COMMIT_TIME: &str = "2026-05-12T13:46:15+02:0";
+pub const GIT_COMMIT_TIME: &str = "2026-12-17T13:45:47+01:0";
 
 #[allow(unused)]
-pub const GIT_TAG_INFO: &str = "v0.4.1";
+pub const GIT_TAG_INFO: &str = "v0.4.1.1";
 
 pub const HW_VERSION: HwVersion = HwVersion {
     version: [1, 3, 2, 0],
