@@ -55,14 +55,8 @@ impl Default for WindVector {
 impl Sub for WindVector {
     type Output = WindVector;
     fn sub(self, rhs: Self) -> Self::Output {
-        fn into_range(mut angle: f32) -> f32 {
-            while angle < 0.0 {
-                angle += 2.0 * PI;
-            }
-            while angle > 2.0 * PI {
-                angle -= 2.0 * PI
-            }
-            angle
+        fn into_range(angle: f32) -> f32 {
+            crate::system_of_units::wrap_angle(angle, 0.0)
         }
 
         let gamma = into_range((rhs.angle() - self.angle()).to_radians());

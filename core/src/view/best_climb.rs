@@ -985,9 +985,15 @@ where
                 cv.arc(c, cy, r, (2.6 * u).max(0.9), 0.0, part * TAU, Tone::White)?;
             }
         }
+        if adv.status == Status::Searching && adv.stall_warning {
+            // Die Warnung braucht keine Empfehlung: Sie steht an der Stelle des Fragezeichens
+            let h = look.label.get_ascent() as f32;
+            stall_flag(&mut cv, look.label, c, cy + 0.5 * h, u)?;
+        } else {
+            let h = look.main.get_ascent() as f32;
+            text(cv.raw()?, look.main, "?", c, cy + 0.5 * h, Colors::Gray)?;
+        }
         let d = cv.raw()?;
-        let h = look.main.get_ascent() as f32;
-        text(d, look.main, "?", c, cy + 0.5 * h, Colors::Gray)?;
         text(d, look.label, caption, c, cy + r + 46.0 * u, Colors::Silver)?;
         return Ok(());
     }
@@ -1084,26 +1090,7 @@ where
         Colors::DarkGray,
     )?;
     if adv.stall_warning {
-        // rotes Feld mit schwarzer Schrift; die Breite kommt aus einem ersten Durchgang
-        let right = text(
-            cv.raw()?,
-            look.label,
-            "FAHRT",
-            c,
-            label_y,
-            Colors::OrangeRed,
-        )?;
-        let pad = (3.0 * u).max(2.0) as i32;
-        let half = right - c as i32 + 2 * pad;
-        let top = label_y as i32 - look.label.get_ascent() as i32 - pad;
-        cv.raw()?.fill_solid(
-            &Rectangle::new(
-                Point::new(c as i32 - half, top),
-                Size::new(2 * half as u32, (label_y as i32 + pad - top) as u32),
-            ),
-            Colors::OrangeRed,
-        )?;
-        text(cv.raw()?, look.label, "FAHRT", c, label_y, Colors::Black)?;
+        stall_flag(&mut cv, look.label, c, label_y, u)?;
     } else if adv.shift_now {
         text(
             cv.raw()?,
@@ -1162,6 +1149,34 @@ where
         text(cv.raw()?, look.value, "?", lx, value_y, Colors::Gray)?;
         text(cv.raw()?, look.value, "?", rx, value_y, Colors::Gray)?;
     }
+    Ok(())
+}
+
+/// Warnung „FAHRT“ (zu langsam für diese Querneigung): rotes Feld mit schwarzer Schrift, mittig
+/// auf der Grundlinie `y`. Die Breite kommt aus einem ersten Durchgang der Schrift.
+fn stall_flag<D>(
+    cv: &mut Canvas<D>,
+    font: &FontRenderer,
+    x: f32,
+    y: f32,
+    u: f32,
+) -> Result<(), CoreError>
+where
+    D: DrawTarget<Color = Colors, Error = CoreError>,
+{
+    let d = cv.raw()?;
+    let right = text(d, font, "FAHRT", x, y, Colors::OrangeRed)?;
+    let pad = (3.0 * u).max(2.0) as i32;
+    let half = right - x as i32 + 2 * pad;
+    let top = y as i32 - font.get_ascent() as i32 - pad;
+    d.fill_solid(
+        &Rectangle::new(
+            Point::new(x as i32 - half, top),
+            Size::new(2 * half as u32, (y as i32 + pad - top) as u32),
+        ),
+        Colors::OrangeRed,
+    )?;
+    text(d, font, "FAHRT", x, y, Colors::Black)?;
     Ok(())
 }
 
@@ -1462,9 +1477,14 @@ where
                 cv.arc(cx, py, pr, (2.0 * u).max(0.9), 0.0, part * TAU, Tone::White)?;
             }
         }
+        if adv.status == Status::Searching && adv.stall_warning {
+            let h = look.label.get_ascent() as f32;
+            stall_flag(&mut cv, look.label, cx, py + 0.5 * h, u)?;
+        } else {
+            let h = look.value.get_ascent() as f32;
+            text(cv.raw()?, look.value, "?", cx, py + 0.5 * h, Colors::Gray)?;
+        }
         let d = cv.raw()?;
-        let h = look.value.get_ascent() as f32;
-        text(d, look.value, "?", cx, py + 0.5 * h, Colors::Gray)?;
         let y = cy + COMPACT_SIDE.1 * u + look.label.get_ascent() as f32;
         text(d, look.label, caption, cx, y, Colors::Silver)?;
         return Ok(());

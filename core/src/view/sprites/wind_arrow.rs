@@ -34,14 +34,7 @@ impl WindArrow {
     }
 
     pub fn add_tail(&mut self, angle: Angle, thick: u32, color: Colors) -> &mut Self {
-        let mut angle = angle.to_radians();
-        while angle > PI {
-            angle -= 2.0 * PI
-        }
-        while angle < -PI {
-            angle += 2.0 * PI
-        }
-        self.tail_angle = angle;
+        self.tail_angle = crate::system_of_units::wrap_angle(angle.to_radians(), -PI);
         self.tail_thick = thick;
         self.tail_color = color;
         self

@@ -64,26 +64,31 @@ pub(crate) const RAD_PER_DEGREE: Float = PI / 180.0;
 #[allow(dead_code)]
 pub(crate) const DEGREE_PER_RAD: Float = 180.0 / PI;
 
-// Angle ranges
-pub fn into_range_0_360(angle: Angle) -> Angle {
-    let mut angle = angle.to_radians();
-    while angle < 0.0 {
+/// Größter Betrag (rad), bis zu dem ein Winkel noch in seinen Bereich gedreht wird
+pub const ANGLE_WRAP_LIMIT: Float = 1000.0;
+
+/// Dreht `angle` (rad) in den Bereich `lo ..= lo + 2π`. Unendlich und Beträge über
+/// [`ANGLE_WRAP_LIMIT`] sind kein Winkel und ergeben NaN, so wie NaN selbst: Die Schleife käme
+/// bei solchen Werten nie an (`1e30 - 2π == 1e30`), das Gerät bliebe stehen.
+pub fn wrap_angle(mut angle: Float, lo: Float) -> Float {
+    if !angle.is_finite() || angle.abs() > ANGLE_WRAP_LIMIT {
+        return Float::NAN;
+    }
+    while angle < lo {
         angle += 2.0 * PI;
     }
-    while angle > 2.0 * PI {
+    while angle > lo + 2.0 * PI {
         angle -= 2.0 * PI
     }
-    Angle::from_radians(angle)
+    angle
+}
+
+// Angle ranges
+pub fn into_range_0_360(angle: Angle) -> Angle {
+    Angle::from_radians(wrap_angle(angle.to_radians(), 0.0))
 }
 
 // Angle ranges
 pub fn into_range_180_180(angle: Angle) -> Angle {
-    let mut angle = angle.to_radians();
-    while angle < -PI {
-        angle += 2.0 * PI;
-    }
-    while angle > PI {
-        angle -= 2.0 * PI
-    }
-    Angle::from_radians(angle)
+    Angle::from_radians(wrap_angle(angle.to_radians(), -PI))
 }

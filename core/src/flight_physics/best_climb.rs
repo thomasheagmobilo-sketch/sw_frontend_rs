@@ -22,10 +22,22 @@ pub const BANK_MAX: f32 = 60.0 * DEG;
 pub const DEG: f32 = core::f32::consts::PI / 180.0;
 /// Unterhalb dieser Querneigung gibt es keinen auswertbaren Kreis
 pub const BANK_CIRCLING_MIN: f32 = 8.0 * DEG;
-/// Abstand zur Überziehgeschwindigkeit, mit dem das Optimum gerechnet wird
-pub const STALL_MARGIN_OPT: f32 = 1.08;
+/// Abstand zur Überziehgeschwindigkeit, mit dem das Optimum gerechnet wird.
+///
+/// Die Überziehgeschwindigkeit ist ein Rechenwert aus Flächenbelastung und angenommenem
+/// Höchstauftriebsbeiwert, kein Handbuchwert. Die Abstände tragen diese Unsicherheit: bis
+/// 0.4.1.1-Runde 6 galten 1,08 und 1,04, seither 1,12 und 1,08 (entspricht einem Beiwert von
+/// 1,20 bzw. 1,29 statt 1,5).
+pub const STALL_MARGIN_OPT: f32 = 1.12;
 /// Unterhalb dieses Abstands wird gewarnt
-pub const STALL_MARGIN_WARN: f32 = 1.04;
+pub const STALL_MARGIN_WARN: f32 = 1.08;
+/// Bis zu dieser Querneigung wächst die Überziehgeschwindigkeit mit √(1/cos φ); darüber bleibt
+/// sie beim Wert für 85° (das 3,4-Fache), damit nichts unendlich wird.
+pub const STALL_BANK_CAP: f32 = 85.0 * DEG;
+/// Größte Fahrt, mit der noch eine Empfehlung gerechnet wird (m/s)
+pub const TAS_MAX: f32 = 150.0;
+/// Größter angezeigter Verlust in Zehntel m/s
+pub const LOSS_DM_MAX: i16 = 999;
 /// Verlustgrenzen der Ampel in m/s
 pub const LOSS_GREEN: f32 = 0.10;
 pub const LOSS_YELLOW: f32 = 0.25;
@@ -313,9 +325,19 @@ impl CirclePolar {
         (self.s_min + self.a * dv * dv) * n * sqrt(n)
     }
 
-    /// Überziehgeschwindigkeit bei dieser Querneigung
+    /// Überziehgeschwindigkeit bei dieser Querneigung.
+    ///
+    /// Bewusst nicht über [`load_factor`]: dessen Deckel bei 70° gilt für Eigensinken und
+    /// Kreisradius. Für die Warnung wäre er auf der falschen Seite – steiler als 70° stünde die
+    /// Grenze zu niedrig und die Warnung bliebe aus.
     pub fn stall_speed(&self, bank: f32) -> f32 {
-        self.v_stall * sqrt(load_factor(bank))
+        let b = bank.abs().min(STALL_BANK_CAP);
+        self.v_stall * sqrt(1.0 / F32Ext::cos(b))
+    }
+
+    /// Langsamste Fahrt, mit der Best Climb bei dieser Querneigung rechnet
+    pub fn speed_min(&self, bank: f32) -> f32 {
+        self.stall_speed(bank) * STALL_MARGIN_OPT
     }
 }
 
@@ -565,7 +587,7 @@ pub fn settle(prev: &Advice, adv: &mut Advice) {
     };
     adv.shift_now = adv.has_shift && adv.shift_bearing.abs() < half_width;
     adv.bank_opt_deg = hold_number(prev.bank_opt_deg, adv.bank_opt / DEG);
-    adv.loss_dm = hold_number(prev.loss_dm, adv.loss * 10.0);
+    adv.loss_dm = hold_number(prev.loss_dm, adv.loss * 10.0).min(LOSS_DM_MAX);
 }
 
 /// Rechnet die Empfehlung. Jede nicht endliche Eingabe führt zu einem Zustand ohne Zahlen.
@@ -590,9 +612,11 @@ pub fn advise(
     } else {
         0.0
     };
-    let finite = fs.roll.is_finite()
+    // Fahrt über 150 m/s oder mehr als 85° Querneigung sind kein Kreisflug, den die Rechnung
+    // abbildet: keine Empfehlung (die Fahrtwarnung unten bleibt davon unberührt)
+    let finite = fs.roll.abs() <= STALL_BANK_CAP
         && fs.heading.is_finite()
-        && fs.tas.is_finite()
+        && fs.tas <= TAS_MAX
         && msg.w0.is_finite()
         && msg.r.is_finite()
         && msg.core_east.is_finite()
@@ -604,6 +628,13 @@ pub fn advise(
             return adv;
         }
     };
+    // Die Warnung braucht keine Thermikschätzung: Polare, Fahrt und Querneigung genügen. Sie
+    // steht deshalb vor allen Ausstiegen, die nur die Empfehlung betreffen („SUCHE KERN“).
+    let flying = fs.roll.is_finite()
+        && fs.tas.is_finite()
+        && fs.roll.abs() >= BANK_CIRCLING_MIN
+        && fs.tas >= 0.5 * polar.v_stall;
+    adv.stall_warning = flying && fs.tas < polar.stall_speed(fs.roll) * STALL_MARGIN_WARN;
     if !finite
         || !msg.valid
         || !rx.trusted
@@ -627,9 +658,14 @@ pub fn advise(
     let shift_bearing = F32Ext::atan2(shift_right, shift_ahead);
 
     let opt = optimum(polar, msg.w0, msg.r);
-    let sink = polar.sink(fs.roll, fs.tas);
-    let climb_centered_now = mean_lift(msg.w0, msg.r, radius, 0.0) - sink;
-    let climb_now = mean_lift(msg.w0, msg.r, radius, shift_m) - sink;
+    // Bewertet wird nie mit weniger als der Mindestfahrt zu dieser Querneigung: Wer langsamer
+    // fliegt, kreist enger und sinkt nach der Näherungsparabel womöglich weniger – das darf
+    // nicht als Gewinn erscheinen, sonst lobt die Ampel den Weg zum Überziehen.
+    let v_eval = fs.tas.max(polar.speed_min(fs.roll));
+    let r_eval = circle_radius(fs.roll, v_eval);
+    let sink = polar.sink(fs.roll, v_eval);
+    let climb_centered_now = mean_lift(msg.w0, msg.r, r_eval, 0.0) - sink;
+    let climb_now = mean_lift(msg.w0, msg.r, r_eval, shift_m) - sink;
     let loss = (opt.climb - climb_now).max(0.0);
     let loss_shift = (climb_centered_now - climb_now).max(0.0);
     let loss_bank = (opt.climb - climb_centered_now).max(0.0);
@@ -665,8 +701,7 @@ pub fn advise(
         Level::Unknown
     };
     adv.bank_opt_deg = (opt.bank / DEG + 0.5) as i16;
-    adv.loss_dm = (loss * 10.0 + 0.5) as i16;
-    adv.stall_warning = fs.tas < polar.stall_speed(fs.roll) * STALL_MARGIN_WARN;
+    adv.loss_dm = ((loss * 10.0 + 0.5) as i16).min(LOSS_DM_MAX);
     adv
 }
 

@@ -71,13 +71,20 @@ fn ueberziehgeschwindigkeit_ls3_wl_von_hand() {
     );
 }
 
+/// Muster, deren Speicherpolare keine brauchbare Kreispolare ergibt (bei jeder Dichte)
+const OHNE_KREISPOLARE: [&str; 4] = ["304 CZ", "Delta USHPA-2", "Delta USHPA-3", "Delta USHPA-4"];
+
 #[test]
 fn alle_muster_gegen_handrechnung() {
     let (mut worst, mut n) = (0.0_f32, 0);
+    let mut ohne: Vec<&str> = Vec::new();
     for basic in POLARS {
         for dichte in [1.225_f32, 1.112, 0.9] {
             let (polar, gd) = polare(basic.name, dichte);
             let Some(cp) = polar.circle_polar() else {
+                if !ohne.contains(&basic.name) {
+                    ohne.push(basic.name);
+                }
                 continue;
             };
             let hand = von_hand(&gd, dichte as f64);
@@ -99,12 +106,16 @@ fn alle_muster_gegen_handrechnung() {
         }
     }
     println!("{n} Polaren, groesste relative Abweichung {worst:.2e}");
-    assert!(n > 300);
+    println!("ohne Kreispolare: {ohne:?}");
+    // Keine Polare darf still übersprungen werden: Auslassungen stehen hier mit Namen.
+    assert_eq!(ohne, OHNE_KREISPOLARE);
+    assert_eq!(n, 3 * (POLARS.len() - ohne.len()));
 }
 
 /// Der Tangens darf nicht an der micromath-Version hängen: Geräte und Simulator sind auf 2.0/2.1
 /// festgeschrieben (tan = sin/cos der groben Näherungen), dieser Test läuft mit der neuesten
-/// Fassung (ab 2.2 eigene Reihe). Mit `F32Ext::tan` kam hier 45,590° heraus, im Simulator 45,601°.
+/// Fassung (ab 2.2 eigene Reihe). Mit `F32Ext::tan` kam hier 45,590° heraus, im Simulator 45,601° (Stand mit Abstand 1,08;
+/// seit Abstand 1,12 liegt das Optimum bei 46,254°, in doppelter Genauigkeit nachgerechnet 46,268°).
 #[test]
 fn tangens_haengt_nicht_an_der_micromath_version() {
     let (mut worst, mut x) = (0.0_f64, -1.5_f32);
@@ -131,7 +142,7 @@ fn tangens_haengt_nicht_an_der_micromath_version() {
         grad(opt.band_hi)
     );
     assert!(
-        (grad(opt.bank) - 45.5902).abs() < 2.0e-4,
+        (grad(opt.bank) - 46.2538).abs() < 2.0e-4,
         "{}",
         grad(opt.bank)
     );

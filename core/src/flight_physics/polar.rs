@@ -271,7 +271,8 @@ impl Polar {
     /// Polare gibt es `None`.
     ///
     /// Der Scheitel der Parabel liegt bei vielen Mustern unterhalb der Überziehgeschwindigkeit
-    /// (im Polarenspeicher bei 26 von 168). Deshalb gehört die geschätzte Überziehgeschwindigkeit
+    /// (im Polarenspeicher bei 26 von 168 Mustern mit Kreispolare, unter dem 1,12-Fachen bei 64;
+    /// gezählt im Test `scheitel_unter_ueberziehgeschwindigkeit_gezaehlt`). Deshalb gehört die geschätzte Überziehgeschwindigkeit
     /// dazu; Best Climb rechnet nie mit einer langsameren Fahrt.
     pub fn circle_polar(&self) -> Option<CirclePolar> {
         let [a, b, c] = self.circle;

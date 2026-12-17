@@ -6,7 +6,7 @@
 #![allow(clippy::field_reassign_with_default)]
 
 use corelib::best_climb::*;
-use corelib::{draw_advice, Colors, CoreError, Look};
+use corelib::{draw_advice, draw_compact, Colors, CoreError, Look};
 use embedded_graphics::{pixelcolor::Rgb888, prelude::*, primitives::Rectangle};
 use u8g2_fonts::{fonts, FontRenderer};
 
@@ -795,6 +795,15 @@ fn echtflug_wiedergabe() {
     let text = std::fs::read_to_string(&path).expect("Datei lesbar");
     let mut rx = ThermalRx::default();
     let mut counts = std::collections::BTreeMap::new();
+    // Kennzahlen der Anzeige: Sprünge von Sekunde zu Sekunde und Wechsel der Ampel
+    let mut prev = Advice::default();
+    let mut prev_t = -10.0f32;
+    let (mut ok_s, mut shift_s, mut now_s, mut warn_s) = (0u32, 0u32, 0u32, 0u32);
+    let (mut jump_shift, mut jump_bank, mut level_changes) = (0u32, 0u32, 0u32);
+    let mut levels = [0u32; 4];
+    // Verteilungen im Zustand Ok: Verlust gesamt / durch Querneigung / durch Versatz, Versatz,
+    // Querneigung ist − soll (Grad), Fahrt, Aufwind im Kern, Radius des Aufwinds
+    let mut dist: [Vec<f32>; 8] = Default::default();
     for (i, line) in text.lines().skip(1).enumerate() {
         let col: Vec<&str> = line.split(',').collect();
         let num = |k: usize| col[k].parse::<f32>().expect("Zahl");
@@ -805,7 +814,7 @@ fn echtflug_wiedergabe() {
         // Zeit in 100-ms-Takten wie im Gerät
         let tick = (num(0) * 10.0) as u32 + 1000;
         rx.receive(ThermalMsg::decode(&frame).expect("Frame"), tick);
-        let adv = advise(
+        let mut adv = advise(
             &rx,
             tick,
             Some(&POLAR),
@@ -815,6 +824,35 @@ fn echtflug_wiedergabe() {
                 tas: num(3),
             },
         );
+        // Schaltabstände wie im Gerät
+        settle(&prev, &mut adv);
+        let follows = num(0) - prev_t <= 1.5 && prev.status == Status::Ok;
+        if adv.status == Status::Ok {
+            ok_s += 1;
+            shift_s += adv.has_shift as u32;
+            now_s += adv.shift_now as u32;
+            levels[adv.level as usize] += 1;
+            for (d, v) in dist.iter_mut().zip([
+                adv.loss,
+                adv.loss_bank,
+                adv.loss_shift,
+                adv.shift_m,
+                (adv.bank.abs() - adv.bank_opt) / DEG,
+                num(3),
+                adv.w0,
+                adv.r_thermal,
+            ]) {
+                d.push(v);
+            }
+            if follows {
+                jump_shift += ((adv.shift_m - prev.shift_m).abs() > 50.0) as u32;
+                jump_bank += ((adv.bank_opt_deg - prev.bank_opt_deg).abs() > 10) as u32;
+                level_changes += (adv.level != prev.level) as u32;
+            }
+        }
+        warn_s += adv.stall_warning as u32;
+        prev = adv;
+        prev_t = num(0);
         for v in [
             adv.shift_m,
             adv.shift_bearing,
@@ -830,4 +868,93 @@ fn echtflug_wiedergabe() {
         *counts.entry(key).or_insert(0u32) += 1;
     }
     println!("Echtflug {path}: {counts:?}");
+    println!(
+        "Anzeige: Ok {ok_s} s, Kernpfeil {shift_s} s, AUFRICHTEN {now_s} s, FAHRT {warn_s} s \
+         (LS-3-Polare); Ampel unbekannt/grün/gelb/rot {levels:?}; von Sekunde zu Sekunde: \
+         Kernabstand springt über 50 m {jump_shift}, Soll-Querneigung über 10° {jump_bank}, \
+         Ampelwechsel {level_changes}"
+    );
+    if !dist[0].is_empty() {
+        let names = [
+            "Verlust m/s",
+            "davon Querneigung",
+            "davon Versatz",
+            "Versatz m",
+            "Querneigung ist-soll Grad",
+            "Fahrt m/s",
+            "Aufwind im Kern m/s",
+            "Radius Aufwind m",
+        ];
+        for (name, d) in names.iter().zip(dist.iter_mut()) {
+            d.sort_by(|a, b| a.total_cmp(b));
+            let q = |p: usize| d[(d.len() - 1) * p / 100];
+            println!(
+                "  {name}: 10 % {:.2}, Median {:.2}, 90 % {:.2}",
+                q(10),
+                q(50),
+                q(90)
+            );
+        }
+    }
+}
+
+/// Die Warnung „FAHRT“ hängt nicht an einer Empfehlung: Sie steht auch bei „SUCHE KERN“ im
+/// Bild, groß und in der kompakten Fassung. In den übrigen Zuständen ohne Empfehlung läuft
+/// keine Prüfung; dort erscheint sie nie, auch wenn das Feld versehentlich gesetzt wäre.
+#[test]
+fn fahrt_marke_auch_bei_suche_kern() {
+    let red = |fb: &Fb| fb.px.iter().filter(|c| **c == Colors::OrangeRed).count();
+    let look = Look {
+        main: &MAIN,
+        value: &VALUE,
+        label: &LABEL,
+        shading: true,
+    };
+    let compact = |adv: &Advice| {
+        let mut fb = Fb::new();
+        draw_compact(&mut fb, adv, &look, Point::new(240, 240), 2.0).unwrap();
+        fb
+    };
+    for status in [
+        Status::Searching,
+        Status::NoData,
+        Status::NotCircling,
+        Status::NoPolar,
+    ] {
+        let mut adv = Advice::default();
+        adv.status = status;
+        assert_eq!(red(&render(&adv)), 0, "{status:?} ohne Warnung rot");
+        assert_eq!(
+            red(&compact(&adv)),
+            0,
+            "{status:?} kompakt ohne Warnung rot"
+        );
+        adv.stall_warning = true;
+        let (big, small) = (render(&adv), compact(&adv));
+        if status == Status::Searching {
+            assert!(red(&big) > 300, "groß: {} rote Punkte", red(&big));
+            assert!(red(&small) > 150, "kompakt: {} rote Punkte", red(&small));
+            big.save("suche_kern_fahrt");
+            small.save("kompakt_suche_kern_fahrt");
+            // der Grund steht weiter darunter
+            let mut calm = adv;
+            calm.stall_warning = false;
+            let calm = render(&calm);
+            let rows = (W * 3 / 5..W)
+                .filter(|y| (0..W).any(|x| calm.lit(x, *y)))
+                .count();
+            assert!(rows > 8);
+            for y in W * 3 / 5..W {
+                for x in 0..W {
+                    assert!(
+                        big.px[y * W + x] == calm.px[y * W + x],
+                        "Beschriftung {x}/{y}"
+                    );
+                }
+            }
+        } else {
+            assert_eq!(red(&big), 0, "{status:?}");
+            assert_eq!(red(&small), 0, "{status:?} kompakt");
+        }
+    }
 }
