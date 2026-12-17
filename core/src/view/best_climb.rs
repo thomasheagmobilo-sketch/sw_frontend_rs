@@ -1054,14 +1054,47 @@ where
         FontColor::Transparent(Colors::Silver),
         cv.raw()?,
     )?;
-    let (caption, caption_color) = if adv.stall_warning {
-        ("FAHRT", Colors::OrangeRed)
+    // Die Hauptzahl heißt immer KERN. Warnung und Hinweis stehen als eigene Marke darüber,
+    // zwischen NEIGUNG und VERLUST – sonst liest man „FAHRT 30 m“.
+    text(
+        cv.raw()?,
+        look.label,
+        "KERN",
+        c,
+        caption_y,
+        Colors::DarkGray,
+    )?;
+    if adv.stall_warning {
+        // rotes Feld mit schwarzer Schrift; die Breite kommt aus einem ersten Durchgang
+        let right = text(
+            cv.raw()?,
+            look.label,
+            "FAHRT",
+            c,
+            label_y,
+            Colors::OrangeRed,
+        )?;
+        let pad = (3.0 * u).max(2.0) as i32;
+        let half = right - c as i32 + 2 * pad;
+        let top = label_y as i32 - look.label.get_ascent() as i32 - pad;
+        cv.raw()?.fill_solid(
+            &Rectangle::new(
+                Point::new(c as i32 - half, top),
+                Size::new(2 * half as u32, (label_y as i32 + pad - top) as u32),
+            ),
+            Colors::OrangeRed,
+        )?;
+        text(cv.raw()?, look.label, "FAHRT", c, label_y, Colors::Black)?;
     } else if adv.shift_now {
-        ("AUFRICHTEN", Colors::LimeGreen)
-    } else {
-        ("KERN", Colors::DarkGray)
-    };
-    text(cv.raw()?, look.label, caption, c, caption_y, caption_color)?;
+        text(
+            cv.raw()?,
+            look.label,
+            "AUFRICHTEN",
+            c,
+            label_y,
+            Colors::LimeGreen,
+        )?;
+    }
 
     // Nebenwerte: Soll-Querneigung links, Verlust rechts
     let (lx, rx) = (c - SIDE_X * u, c + SIDE_X * u);

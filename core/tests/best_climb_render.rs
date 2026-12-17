@@ -653,6 +653,81 @@ fn kleine_displays() {
     }
 }
 
+/// Die große Zahl unten ist der Abstand zum Kern und heißt immer „KERN“. Die Warnung „FAHRT“
+/// (zu langsam) steht als eigene Marke darüber und verändert den Zahlenblock nicht – sonst liest
+/// man „FAHRT 30 m“. Geprüft für das große Display und die beiden kleinen.
+#[test]
+fn fahrt_marke_getrennt_vom_kernabstand() {
+    const BIG_V1: FontRenderer = FontRenderer::new::<fonts::u8g2_font_fub20_tf>();
+    const VALUE_S: FontRenderer = FontRenderer::new::<fonts::u8g2_font_helvB14_tf>();
+    const LABEL_S: FontRenderer = FontRenderer::new::<fonts::u8g2_font_helvB08_tr>();
+    let slow = scenes().remove(11).1;
+    assert!(slow.stall_warning && slow.status == Status::Ok);
+    let mut calm = slow;
+    calm.stall_warning = false;
+    calm.shift_now = false;
+    for width in [480usize, 240, 227] {
+        let look = if width == 480 {
+            Look {
+                main: &MAIN,
+                value: &VALUE,
+                label: &LABEL,
+                shading: true,
+            }
+        } else {
+            Look {
+                main: &BIG_V1,
+                value: &VALUE_S,
+                label: &LABEL_S,
+                shading: true,
+            }
+        };
+        let (mut fs, mut fc) = (Fb::new(), Fb::new());
+        draw_advice(&mut fs, &slow, &look, width as u32).unwrap();
+        draw_advice(&mut fc, &calm, &look, width as u32).unwrap();
+        let u = width as f32 / 480.0;
+        let label_h = look.label.get_ascent() as f32;
+        // Zahlenblock: von der Oberkante der Beschriftung „KERN“ bis zum unteren Bildrand
+        let block = (436.0 * u - look.main.get_ascent() as f32 - 10.0 * u - label_h) as usize - 1;
+        // darüber, unter der Draufsicht: der Platz der Marke
+        let free = (336.0 * u - label_h - 4.0 * u) as usize;
+        for y in block..width {
+            for x in 0..width {
+                assert!(
+                    fs.px[y * W + x] == fc.px[y * W + x],
+                    "{width}: Warnung ändert den Zahlenblock bei {x}/{y}"
+                );
+            }
+        }
+        let mid = |x: usize| (x as f32 - 240.0 * u).abs();
+        let (mut n, mut lowest) = (0, 0);
+        for y in free..block {
+            for x in 0..width {
+                let red = fs.px[y * W + x] == Colors::OrangeRed;
+                if red && mid(x) < 70.0 * u {
+                    assert!(mid(x) < 60.0 * u, "{width}: Marke zu breit");
+                    n += 1;
+                    lowest = y;
+                }
+                if mid(x) < 70.0 * u {
+                    assert!(
+                        fc.px[y * W + x] != Colors::OrangeRed,
+                        "{width}: Marke ohne Warnung"
+                    );
+                }
+            }
+        }
+        assert!(n > 40, "{width}: Marke FAHRT fehlt ({n})");
+        assert!(
+            (block - lowest) as f32 >= 10.0 * u,
+            "{width}: Marke klebt am Zahlenblock ({lowest}/{block})"
+        );
+        if width != 227 {
+            fs.save(&format!("fahrt_marke_{width}"));
+        }
+    }
+}
+
 /// Wiedergabe aufgezeichneter Sensor-Frames (1 Hz): `BC_ECHTFLUG` nennt eine CSV-Datei mit den
 /// Spalten `t_s,yaw_rad,roll_rad,tas_ms,…,can` (letzte Spalte: die 8 Byte des Frames 0x12c als
 /// Hex). Ohne die Variable tut der Test nichts. Geprüft wird, dass jede Zeile gezeichnet werden
