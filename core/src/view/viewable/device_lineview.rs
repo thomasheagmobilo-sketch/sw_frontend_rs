@@ -155,7 +155,8 @@ impl DeviceLineView {
             },
             DeviceLineView::TempPcb => LineInfo {
                 name: "Temp Pcb: ",
-                value: tformat!(30, "{:.1} °C", cm.device.temperature_pcb).unwrap_or_default(),
+                value: tformat!(30, "{:.1} °C", no_minus_zero(cm.device.temperature_pcb, 1))
+                    .unwrap_or_default(),
             },
             DeviceLineView::InPinBreaks => LineInfo {
                 name: "Pin Breaks: ",
@@ -239,13 +240,21 @@ impl DeviceLineView {
             },
             DeviceLineView::Ias => LineInfo {
                 name: "IAS: ",
-                value: tformat!(30, "{:.0} km/h", cm.sensor.airspeed.ias().to_km_h())
-                    .unwrap_or_default(),
+                value: if cm.sensor.airspeed_lost {
+                    tformat!(30, "-").unwrap_or_default()
+                } else {
+                    tformat!(30, "{:.0} km/h", cm.sensor.airspeed.ias().to_km_h())
+                        .unwrap_or_default()
+                },
             },
             DeviceLineView::Tas => LineInfo {
                 name: "TAS: ",
-                value: tformat!(30, "{:.0} km/h", cm.sensor.airspeed.tas().to_km_h())
-                    .unwrap_or_default(),
+                value: if cm.sensor.airspeed_lost {
+                    tformat!(30, "-").unwrap_or_default()
+                } else {
+                    tformat!(30, "{:.0} km/h", cm.sensor.airspeed.tas().to_km_h())
+                        .unwrap_or_default()
+                },
             },
             DeviceLineView::Density => LineInfo {
                 name: "Density: ",
@@ -254,11 +263,21 @@ impl DeviceLineView {
             },
             DeviceLineView::Gforce => LineInfo {
                 name: "G-Force: ",
-                value: tformat!(30, "{:.1} m/s²", cm.sensor.g_force.to_m_s2()).unwrap_or_default(),
+                value: tformat!(
+                    30,
+                    "{:.1} m/s²",
+                    no_minus_zero(cm.sensor.g_force.to_m_s2(), 1)
+                )
+                .unwrap_or_default(),
             },
             DeviceLineView::GnssAltitude => LineInfo {
                 name: "Altitude: ",
-                value: tformat!(30, "{:.0} m", cm.sensor.gps_altitude.to_m()).unwrap_or_default(),
+                value: tformat!(
+                    30,
+                    "{:.0} m",
+                    no_minus_zero(cm.sensor.gps_altitude.to_m(), 0)
+                )
+                .unwrap_or_default(),
             },
             DeviceLineView::GnssGroundSpeed => LineInfo {
                 name: "Groundspeed: ",
@@ -314,7 +333,12 @@ impl DeviceLineView {
             DeviceLineView::DgnssDown => LineInfo {
                 name: "Down: ",
                 value: if cm.sensor.dgnss_available() {
-                    tformat!(30, "{:.0} cm", cm.sensor.dgps_rel_pos_d.to_cm()).unwrap_or_default()
+                    tformat!(
+                        30,
+                        "{:.0} cm",
+                        no_minus_zero(cm.sensor.dgps_rel_pos_d.to_cm(), 0)
+                    )
+                    .unwrap_or_default()
                 } else {
                     tformat!(30, "-").unwrap_or_default()
                 },
@@ -322,7 +346,12 @@ impl DeviceLineView {
             DeviceLineView::DgnssRelPosE => LineInfo {
                 name: "RelPosE: ",
                 value: if cm.sensor.dgnss_available() {
-                    tformat!(30, "{:.0} cm", cm.sensor.dgps_rel_pos_e.to_cm()).unwrap_or_default()
+                    tformat!(
+                        30,
+                        "{:.0} cm",
+                        no_minus_zero(cm.sensor.dgps_rel_pos_e.to_cm(), 0)
+                    )
+                    .unwrap_or_default()
                 } else {
                     tformat!(30, "-").unwrap_or_default()
                 },
@@ -330,7 +359,12 @@ impl DeviceLineView {
             DeviceLineView::DgnssRelPosN => LineInfo {
                 name: "RelPosN: ",
                 value: if cm.sensor.dgnss_available() {
-                    tformat!(30, "{:.0} cm", cm.sensor.dgps_rel_pos_n.to_cm()).unwrap_or_default()
+                    tformat!(
+                        30,
+                        "{:.0} cm",
+                        no_minus_zero(cm.sensor.dgps_rel_pos_n.to_cm(), 0)
+                    )
+                    .unwrap_or_default()
                 } else {
                     tformat!(30, "-").unwrap_or_default()
                 },

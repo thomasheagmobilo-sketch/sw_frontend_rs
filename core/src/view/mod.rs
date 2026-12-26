@@ -31,6 +31,8 @@ pub const FRAME_RATE: u32 = 10;
 #[cfg(not(debug_assertions))]
 pub const FRAME_RATE: u32 = 20;
 
+// Es gibt nur eine Instanz und keinen Heap: der Größenunterschied kostet nichts.
+#[allow(clippy::large_enum_variant)]
 #[derive(PartialEq)]
 enum BaseView {
     Vario(Vario),

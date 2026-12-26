@@ -182,6 +182,7 @@ fn thermal(mode: VarioMode) -> (thermal_data::ThermalData, CoreModel) {
     // Einkreisen in Bart 2: ein Sektor gemessen
     cm.control.fly_mode = FlyMode::Circling;
     cm.control.vario_mode = VarioMode::Vario;
+    cm.sensor.turn_rate = 0.3_f32.rad_s();
     cm.control.alive_ticks += 1;
     cm.sensor.euler_yaw = 187.0_f32.deg();
     cm.sensor.climb_rate = 1.0.m_s();
@@ -265,6 +266,7 @@ fn f31_wechsel_der_kreisrichtung_loescht_die_sektoren() {
     cm.control.vario_mode = VarioMode::Vario;
     cm.control.fly_mode = FlyMode::Circling;
     cm.control.circling_direction = CirclingDirection::Right;
+    cm.sensor.turn_rate = 0.3_f32.rad_s();
     for i in 0..24 {
         cm.control.alive_ticks += 1;
         cm.sensor.euler_yaw = (i as f32 * 15.0 + 7.0).deg();
@@ -273,10 +275,14 @@ fn f31_wechsel_der_kreisrichtung_loescht_die_sektoren() {
         td.update(&cm);
     }
     cm.control.circling_direction = CirclingDirection::Left;
-    cm.control.alive_ticks += 1;
+    cm.sensor.turn_rate = (-0.3_f32).rad_s();
     cm.sensor.euler_yaw = 187.0_f32.deg();
     cm.sensor.climb_rate = 3.0.m_s();
-    td.update(&cm);
+    // der Wechsel gilt, wenn er 2 s anhält
+    for _ in 0..25 {
+        cm.control.alive_ticks += 1;
+        td.update(&cm);
+    }
     td.prepare();
     assert_eq!(werte(&mut td, &cm)[6], 0.0);
     assert!(beste(&mut td, &cm) == vec![12]);

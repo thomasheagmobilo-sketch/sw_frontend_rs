@@ -144,6 +144,9 @@ impl Vario {
         };
         display.draw_img(img, sizes.profile_pos, Some(cm.palette().vario.unit))?;
 
+        // Auch unter einem Menü weitermessen, sonst ist die Zentrierhilfe danach leer
+        self.thermal_data.update(cm);
+
         // to save computing power: Only draw the central elements when they are visible.
         if cm.config.overlay1_display == Overlay1Display::None {
             for icon in cm.control.vislible_icons.iter() {
@@ -153,7 +156,6 @@ impl Vario {
             }
 
             // draw center view
-            self.thermal_data.update(cm);
             match cm.control.fly_mode {
                 FlyMode::Circling => {
                     cm.config

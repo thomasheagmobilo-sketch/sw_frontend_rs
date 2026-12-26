@@ -36,6 +36,12 @@ pub struct Sensor {
     /// Thermikschätzung des Sensors (CAN 0x12c)
     pub thermal: ThermalRx,
     pub airspeed: AirSpeed,
+    /// Seit 3 s keine Fahrt mehr empfangen: der letzte Wert ist veraltet
+    pub airspeed_lost: bool,
+    /// Seit 3 s keine Fluglage mehr empfangen: die letzten Werte sind veraltet
+    pub attitude_lost: bool,
+    /// Seit 3 s kein Kurs mehr empfangen, oder der Sensor meldet ihn als ungültig
+    pub heading_lost: bool,
     pub average_climb_rate: Speed,
     pub average_wind: WindVector,
     pub climb_rate: Speed,
@@ -80,6 +86,9 @@ impl Default for Sensor {
     fn default() -> Self {
         Sensor {
             airspeed: AirSpeed::from_tas_at_nn(0.0.km_h()),
+            airspeed_lost: false,
+            attitude_lost: false,
+            heading_lost: false,
             average_climb_rate: 0.0.m_s(),
             climb_rate: 0.0.m_s(),
             vario_or_netto_rate: 0.0.m_s(),
@@ -137,14 +146,15 @@ impl Sensor {
     }
 
     pub fn roll_pitch_available(&self) -> bool {
-        !self.horizon_blocked()
+        !self.attitude_lost
+            && !self.horizon_blocked()
             && Self::angle_usable(self.euler_roll)
             && Self::angle_usable(self.euler_pitch)
     }
 
     /// Der Kurs (Yaw) ist nutzbar: endlich und nicht unsinnig groß.
     pub fn heading_available(&self) -> bool {
-        Self::angle_usable(self.euler_yaw)
+        !self.heading_lost && Self::angle_usable(self.euler_yaw)
     }
 
     pub fn gnss_velocity_accuracy_bad(&self) -> bool {

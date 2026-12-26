@@ -1,6 +1,6 @@
 use crate::{
-    model::DataSource, no_minus_zero, tformat, Colors, CoreError, CoreModel, DrawImage,
-    FloatToSpeed, Image, Palette,
+    model::{DataSource, GpsState},
+    no_minus_zero, tformat, Colors, CoreError, CoreModel, DrawImage, FloatToSpeed, Image, Palette,
 };
 use embedded_graphics::{draw_target::DrawTarget, geometry::Point};
 use num_enum::FromPrimitive;
@@ -364,10 +364,13 @@ fn draw_true_air_speed<D>(display: &mut D, cm: &CoreModel, pos: Point) -> Result
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let tas = cm
-        .config
-        .unit_horizontal_speed
-        .value_str(cm.sensor.airspeed.tas());
+    let tas = if cm.sensor.airspeed_lost {
+        heapless::String::try_from("--").unwrap_or_default()
+    } else {
+        cm.config
+            .unit_horizontal_speed
+            .value_str(cm.sensor.airspeed.tas())
+    };
     let img1 = Some(Image::new(cm.device_const.images.tas));
     let img2 = Some(cm.config.unit_horizontal_speed.image(cm));
     draw_centered_line(
@@ -603,10 +606,13 @@ where
     let img = cm.config.unit_vertical_speed.image(cm);
     img.draw(display, sizes.info3_pos, Some(cm.palette().vario.unit))?;
 
-    let txt = cm
-        .config
-        .unit_vertical_speed
-        .value_str(cm.calculated.thermal_climb_rate);
+    let txt = if cm.thermal_climb_available() {
+        cm.config
+            .unit_vertical_speed
+            .value_str(cm.calculated.thermal_climb_rate)
+    } else {
+        heapless::String::try_from("--").unwrap_or_default()
+    };
     cm.device_const.big_font.render_aligned(
         txt.as_str(),
         sizes.info3_pos,
@@ -652,10 +658,13 @@ fn draw_indicated_air_speed<D>(display: &mut D, cm: &CoreModel, pos: Point) -> R
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let ias = cm
-        .config
-        .unit_horizontal_speed
-        .value_str(cm.sensor.airspeed.ias());
+    let ias = if cm.sensor.airspeed_lost {
+        heapless::String::try_from("--").unwrap_or_default()
+    } else {
+        cm.config
+            .unit_horizontal_speed
+            .value_str(cm.sensor.airspeed.ias())
+    };
     let img1 = Some(Image::new(cm.device_const.images.ias));
     let img2 = Some(cm.config.unit_horizontal_speed.image(cm));
     draw_centered_line(
@@ -677,7 +686,8 @@ fn draw_equivalent_air_speed<D>(
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let ve_str = if let Some(eas) = cm.sensor.airspeed.eas(cm.sensor.g_force) {
+    let eas = cm.sensor.airspeed.eas(cm.sensor.g_force);
+    let ve_str = if let Some(eas) = eas.filter(|_| !cm.sensor.airspeed_lost) {
         cm.config.unit_horizontal_speed.value_str(eas)
     } else {
         heapless::String::<3>::try_from("--").unwrap()
@@ -781,7 +791,7 @@ fn draw_g_load<D>(display: &mut D, cm: &CoreModel, pos: Point) -> Result<(), Cor
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let g = cm.sensor.g_force.to_m_s2() / 9.81;
+    let g = no_minus_zero(cm.sensor.g_force.to_m_s2() / 9.81, 2);
     let s = tformat!(10, "{:.2}", g).unwrap_or_default();
     draw_centered_line(
         display,
@@ -871,7 +881,11 @@ fn draw_thermal_gain<D>(display: &mut D, cm: &CoreModel, pos: Point) -> Result<(
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let s = cm.config.unit_height.value_str(cm.calculated.thermal_gain);
+    let s = if cm.sensor.gps_state == GpsState::NoGps {
+        heapless::String::try_from("--").unwrap_or_default()
+    } else {
+        cm.config.unit_height.value_str(cm.calculated.thermal_gain)
+    };
     draw_centered_line(
         display,
         pos,

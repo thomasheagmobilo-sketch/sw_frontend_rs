@@ -50,6 +50,11 @@ pub struct CoreModel {
 }
 
 impl CoreModel {
+    /// Bartsteigen stammt aus der GPS-Höhe oder vom Master: ohne beide ist es veraltet
+    pub fn thermal_climb_available(&self) -> bool {
+        self.control.avg_climb_slave_ticks > 0 || self.sensor.gps_state != GpsState::NoGps
+    }
+
     pub fn new(device_const: &'static DeviceConst, uuid: u32) -> Self {
         defmt::info!("Device UUID: {=u32:#x}", &uuid);
         let calculated = Calculated::default();

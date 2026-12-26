@@ -224,7 +224,7 @@ pub enum Echo {
 fn limited(item: PersistenceItem) -> PersistenceItem {
     match item.id {
         PersistenceId::Volume | PersistenceId::AlarmVolume => {
-            PersistenceItem::from_i8(item.id, item.to_i8().clamp(0, 50))
+            PersistenceItem::from_i8(item.id, item.to_i8().min(50))
         }
         PersistenceId::TcCircleHysteresis => {
             PersistenceItem::from_i8(item.id, item.to_i8().clamp(3, 30))
@@ -254,6 +254,10 @@ pub fn restore_item(
 ) -> Result<(), CoreError> {
     let item = limited(item);
     match item.id {
+        // Gelöschte Zelle (-1): bisherige Lautstärke behalten. 0 würde auch den Alarm abschalten.
+        PersistenceId::Volume | PersistenceId::AlarmVolume if item.to_i8() < 0 => {
+            return Err(CoreError::ParseError)
+        }
         PersistenceId::Volume => cm.config.volume = item.to_i8(),
         PersistenceId::McCready => cm.config.mc_cready = Speed::from_m_s(item.to_f32()?),
         PersistenceId::WaterBallast => cm.glider_data.water_ballast = Mass::from_kg(item.to_f32()?),
@@ -414,14 +418,25 @@ fn limit_water_ballast(cm: &CoreModel, item: PersistenceItem) -> PersistenceItem
     }
 }
 
-/// Der Wasserballast wird vor dem Muster und dessen Höchstwert geladen. Deshalb wird ein zu
-/// großer gespeicherter Wert erst begrenzt, wenn alle Einstellungen geladen sind.
+/// Begrenzt einen zu großen Wasserballast auf den Höchstwert des Musters und meldet das über CAN
+/// und NMEA. Läuft jede Sekunde, sobald alle Einstellungen geladen sind (der Ballast wird vor dem
+/// Muster geladen). Nicht bei offenem Editor: Der stellt jedes Muster beim Blättern sofort ein,
+/// auch solche ohne Ballast; der Ballast des Piloten ginge sonst verloren.
 pub fn limit_restored_ballast(cc: &mut CoreController, cm: &mut CoreModel) {
+    if cm.control.editor.active {
+        return;
+    }
     let ballast = cm.glider_data.water_ballast.to_kg();
     let item = PersistenceItem::from_f32(PersistenceId::WaterBallast, ballast);
     let limited = limit_water_ballast(cm, item);
     if limited.data != item.data {
-        let _ = restore_item(cc, cm, limited);
+        persist_set(
+            cc,
+            cm,
+            Variant::F32(ballast),
+            PersistenceId::WaterBallast,
+            Echo::NmeaAndCan,
+        );
     }
 }
 
@@ -449,20 +464,6 @@ pub fn persist_set(
         for polar_id in SPECIFIC_POLAR_SETTINGS {
             cc.pers_vals.remove(polar_id);
         }
-    }
-
-    // Neues Muster oder neuer Höchstwert: Wasserballast darf nicht darüber bleiben
-    if (id == PersistenceId::Glider || id == PersistenceId::MaxBallast)
-        && cm.glider_data.water_ballast.to_kg() > cm.glider_data.basic_glider_data.max_ballast
-    {
-        let ballast = cm.glider_data.water_ballast;
-        persist_set(
-            cc,
-            cm,
-            Variant::Mass(ballast),
-            PersistenceId::WaterBallast,
-            echo,
-        );
     }
 
     // prepare data for NMEA interface

@@ -322,6 +322,11 @@ fn n12_gelesene_werte_ausserhalb_des_bereichs_werden_begrenzt() {
         "AlarmVolume {}",
         r.cm.control.alarm_volume
     );
+    // 0 würde auch den Fahrwerkalarm abschalten
+    let neu = rig();
+    assert_eq!(r.cm.config.volume, neu.cm.config.volume);
+    assert_eq!(r.cm.control.alarm_volume, neu.cm.control.alarm_volume);
+    assert!(r.cm.control.alarm_volume > 0);
     assert!(
         (3..=30).contains(&r.cm.config.circle_hysteresis_tc),
         "Hysterese {}",
@@ -566,12 +571,12 @@ fn n16_wasserballast_wird_beim_musterwechsel_begrenzt() {
         Echo::None,
     );
     let max = r.cm.glider_data.basic_glider_data.max_ballast;
+    r.run(6000, &mut ee);
     assert!(
         r.cm.glider_data.water_ballast.to_kg() <= max,
-        "sofort: {} kg bei max {max}",
+        "{} kg bei max {max}",
         r.cm.glider_data.water_ballast.to_kg()
     );
-    r.run(2500, &mut ee);
     let mut n = Rig::restart(&mem);
     n.run(2500, &mut ee);
     let g = n.cm.glider_data;
@@ -910,4 +915,102 @@ fn n10_schreiben_wird_bis_zu_dreimal_versucht() {
     mem.fail_writes(1000);
     let item = PersistenceItem::from_f32(PersistenceId::McCready, 2.5);
     assert!(ee.write_item_retry(item, &mut || ()).is_err());
+}
+
+// ---------------------------------------------------------------- Nacharbeiten zum Ballast
+
+fn muster(r: &mut Rig, name: &str) {
+    let v = Variant::I32(idx(name));
+    persist_set(&mut r.cc, &mut r.cm, v, PersistenceId::Glider, Echo::None);
+}
+fn ballast(r: &Rig) -> f32 {
+    r.cm.glider_data.water_ballast.to_kg()
+}
+fn taste(r: &mut Rig, k: KeyEvent) {
+    r.cc.event_handler(Event::KeyItem(k), &mut r.cm);
+}
+/// ASW 28 mit 150 kg, Einstellungen geladen, Editor für das Muster offen
+fn muster_editor(ee: &mut Eeprom<Mem>) -> Rig {
+    let mut r = rig();
+    muster(&mut r, "ASW 28 15m");
+    let v = Variant::Mass(150.0.kg());
+    persist_set(
+        &mut r.cc,
+        &mut r.cm,
+        v,
+        PersistenceId::WaterBallast,
+        Echo::None,
+    );
+    r.run(5000, ee);
+    taste(&mut r, KeyEvent::BtnEncS3);
+    taste(&mut r, KeyEvent::Rotary2Right);
+    taste(&mut r, KeyEvent::Rotary2Right);
+    taste(&mut r, KeyEvent::BtnEnc);
+    assert_eq!(r.cm.control.menu_control.menu.name, "Polar Settings");
+    taste(&mut r, KeyEvent::BtnEnc);
+    assert!(r.cm.control.editor.active, "Editor nicht offen");
+    r
+}
+/// Dreht, bis ein Muster ohne Wasserballast eingestellt ist; liefert die Zahl der Rasten
+fn blaettern(r: &mut Rig) -> u32 {
+    for n in 1..400 {
+        taste(r, KeyEvent::Rotary2Right);
+        if r.cm.glider_data.basic_glider_data.max_ballast == 0.0 {
+            return n;
+        }
+    }
+    panic!("kein Muster ohne Ballast gefunden");
+}
+
+/// Blättern über Muster ohne Wasserballast und zurück behält den eingestellten Ballast.
+#[test]
+fn n16_blaettern_im_muster_editor_behaelt_den_ballast() {
+    let (mem, mut ee) = eeprom();
+    let mut r = muster_editor(&mut ee);
+    let start = r.cm.config.glider_idx;
+    let n = blaettern(&mut r);
+    r.run(2500, &mut ee); // langsam geblättert
+    for _ in 0..n {
+        taste(&mut r, KeyEvent::Rotary2Left);
+    }
+    assert_eq!(r.cm.config.glider_idx, start);
+    taste(&mut r, KeyEvent::BtnEnc);
+    r.run(6000, &mut ee);
+    assert!(!r.cm.control.editor.active);
+    assert_eq!(ballast(&r), 150.0);
+    let mut neu = Rig::restart(&mem);
+    neu.run(6000, &mut ee);
+    assert_eq!(ballast(&neu), 150.0, "nach Neustart");
+}
+
+/// Bleibt es beim Muster ohne Ballast, wird er nach dem Schließen begrenzt, gespeichert und
+/// über CAN und NMEA gemeldet.
+#[test]
+fn n16_begrenzter_ballast_wird_gemeldet() {
+    let (_mem, mut ee) = eeprom();
+    let mut r = muster_editor(&mut ee);
+    let _ = blaettern(&mut r);
+    taste(&mut r, KeyEvent::BtnEnc);
+    while r.tx.dequeue().is_some() {}
+    r.cc.nmea_vals.clear();
+    let mut gemeldet = 0;
+    for _ in 0..60 {
+        for _ in 0..100 {
+            r.ms = r.ms.wrapping_add(1);
+            r.cc.tick_1ms(r.ms, &mut r.cm);
+            while r.idle.dequeue().is_some() {}
+            while let Some(f) = r.tx.dequeue() {
+                if let Frame::Generic(g) = f {
+                    let id = CanConfigId::from(PersistenceId::WaterBallast) as u16;
+                    if g.generic_id == GenericId::SetSysSetting as u16
+                        && g.can_frame.read_u16(0) == id
+                    {
+                        gemeldet += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(ballast(&r), 0.0);
+    assert!(gemeldet > 0, "Ballast nicht über CAN gemeldet");
 }

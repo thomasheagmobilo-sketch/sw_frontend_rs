@@ -75,7 +75,7 @@ pub enum Timer {
 }
 
 pub const MAX_PERS_IDS: usize = 8;
-/// Ticks (100 ms) without vario frame until the vario values are invalid (3 s)
+/// Ticks (100 ms) without sensor frame until the values are invalid (3 s)
 const VARIO_TIMEOUT_TICKS: u32 = 30;
 
 pub struct CoreController {
@@ -235,6 +235,24 @@ impl CoreController {
         cm.calculated.interpolated_climb_rate.delta = 0.0.m_s();
     }
 
+    /// Roll and pitch arrived from the sensor.
+    pub(crate) fn attitude_received(&mut self, cm: &mut CoreModel) {
+        cm.control.attitude_last_tick = Some(cm.control.alive_ticks);
+        cm.sensor.attitude_lost = false;
+    }
+
+    /// A heading arrived from the sensor.
+    pub(crate) fn heading_received(&mut self, cm: &mut CoreModel) {
+        cm.control.heading_last_tick = Some(cm.control.alive_ticks);
+        cm.sensor.heading_lost = false;
+    }
+
+    /// An airspeed arrived from the sensor.
+    pub(crate) fn airspeed_received(&mut self, cm: &mut CoreModel) {
+        cm.control.airspeed_last_tick = Some(cm.control.alive_ticks);
+        cm.sensor.airspeed_lost = false;
+    }
+
     /// No vario value for 3 s: all values derived from the vario become invalid.
     fn vario_lost(&mut self, cm: &mut CoreModel) {
         cm.control.vario_valid = false;
@@ -264,6 +282,19 @@ impl CoreController {
         {
             self.vario_lost(core_model);
         }
+        let now = core_model.control.alive_ticks;
+        let expired = |last_tick: &mut Option<u32>| match *last_tick {
+            Some(tick) if now.wrapping_sub(tick) >= VARIO_TIMEOUT_TICKS => {
+                *last_tick = None;
+                true
+            }
+            _ => false,
+        };
+        core_model.sensor.attitude_lost |= expired(&mut core_model.control.attitude_last_tick);
+        core_model.sensor.heading_lost |= expired(&mut core_model.control.heading_last_tick);
+        core_model.sensor.airspeed_lost |= expired(&mut core_model.control.airspeed_last_tick);
+        let _ = expired(&mut core_model.control.gps_last_tick);
+
         core_model.control.circling_direction = CirclingDirection::from_turn_rate(
             core_model.sensor.turn_rate.to_rad_s(),
             core_model.control.circling_direction,

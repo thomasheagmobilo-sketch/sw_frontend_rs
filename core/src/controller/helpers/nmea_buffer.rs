@@ -145,10 +145,15 @@ impl RxBuffer {
     }
 }
 
+/// Längster Satz, den der Kern ausgibt. GPGGA hat mit plausiblen Werten höchstens 79 Zeichen.
+/// Die Sendepuffer der Geräte müssen mindestens so groß sein.
+pub const NMEA_TX_LEN: usize = 82;
+
 pub struct TxBuffer {
-    // 100 statt 82 Byte: GPGGA mit festen Koordinatenstellen kann länger als 82 Zeichen werden
-    buf: [u8; 100],
+    buf: [u8; NMEA_TX_LEN],
     idx: usize,
+    /// Etwas passte nicht mehr hinein: der Satz ist unbrauchbar
+    overflow: bool,
 }
 
 impl Default for TxBuffer {
@@ -160,13 +165,15 @@ impl Default for TxBuffer {
 impl TxBuffer {
     pub const fn new() -> Self {
         TxBuffer {
-            buf: [0; 100],
+            buf: [0; NMEA_TX_LEN],
             idx: 0,
+            overflow: false,
         }
     }
 
     pub fn reset(&mut self) {
         self.idx = 0;
+        self.overflow = false;
     }
 
     pub fn finish(&mut self) -> &[u8] {
@@ -175,7 +182,17 @@ impl TxBuffer {
             cs ^= b;
         }
         let _ = uwrite!(self, "*{:02X}\r\n", cs);
+        self.sentence()
+    }
+
+    /// Der fertige Satz
+    pub fn sentence(&self) -> &[u8] {
         &self.buf[..self.idx]
+    }
+
+    /// Der Satz passte nicht vollständig in den Puffer
+    pub fn is_overflow(&self) -> bool {
+        self.overflow
     }
 }
 
@@ -187,10 +204,12 @@ impl uWrite for TxBuffer {
         let len = bytes.len();
         let start = self.idx;
 
-        // Silently ignore errors
+        // No error here: nmea_next drops an incomplete sentence
         if let Some(buf) = self.buf.get_mut(start..start + len) {
             buf.copy_from_slice(bytes);
             self.idx += len;
+        } else {
+            self.overflow = true;
         }
 
         Ok(())

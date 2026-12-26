@@ -10,6 +10,9 @@ pub const DELTA_ALPHA: f32 = 2.0 * PI / THERMAL_DATA_CNT as f32;
 
 /// Wurde so lange (100-ms-Ticks) nicht aktualisiert, beginnt ein neues Bild.
 const STALE_TICKS: u32 = 100;
+/// So lange (100-ms-Ticks) muss Geradeausflug oder die andere Drehrichtung anhalten, damit ein
+/// neuer Kreis beginnt. Einzelne Ausreißer der Drehrate zählen nicht.
+const TURN_CHANGE_TICKS: u32 = 20;
 
 #[derive(PartialEq)]
 pub struct ThermalData {
@@ -18,8 +21,17 @@ pub struct ThermalData {
     measured: [bool; THERMAL_DATA_CNT],
     last_vario_mode: VarioMode,
     last_fly_mode: FlyMode,
-    last_direction: CirclingDirection,
+    /// Drehrichtung des laufenden Kreises
+    direction: CirclingDirection,
+    /// Beginn der laufenden Kurve
+    turn_start: u32,
+    /// Zuletzt in `direction` gedreht
+    last_turning: u32,
+    /// Beginn einer noch unbestätigten Drehung in Gegenrichtung
+    opposite_since: Option<u32>,
     last_tick: u32,
+    /// Tick der letzten Messung je Sektor
+    measured_tick: [u32; THERMAL_DATA_CNT],
 
     best_pos: Option<usize>,
     worst_pos: Option<usize>,
@@ -30,18 +42,22 @@ impl ThermalData {
         if cm.control.alive_ticks == self.last_tick {
             return;
         }
-        let pause = cm.control.alive_ticks.wrapping_sub(self.last_tick);
-        self.last_tick = cm.control.alive_ticks;
-
-        // Neuer Bart: Werte des letzten Barts nicht übernehmen
-        let new_circle = cm.control.fly_mode == FlyMode::Circling
-            && (self.last_fly_mode != FlyMode::Circling
-                || cm.control.circling_direction != self.last_direction);
-        self.last_fly_mode = cm.control.fly_mode;
-        self.last_direction = cm.control.circling_direction;
-        if new_circle || pause > STALE_TICKS {
+        let now = cm.control.alive_ticks;
+        let pause = now.wrapping_sub(self.last_tick);
+        self.last_tick = now;
+        if pause > STALE_TICKS {
             self.clear();
+            self.turn_start = now;
         }
+
+        // Neuer Bart: Werte von vor dem Einkreisen nicht übernehmen, die seit Kurvenbeginn schon.
+        // Der Flugmodus schaltet erst einige Sekunden nach Kurvenbeginn um.
+        let direction_changed = self.track_turn(cm, now);
+        let circling = cm.control.fly_mode == FlyMode::Circling;
+        if circling && (self.last_fly_mode != FlyMode::Circling || direction_changed) {
+            self.drop_before_turn(now);
+        }
+        self.last_fly_mode = cm.control.fly_mode;
 
         if cm.control.vario_mode != self.last_vario_mode {
             if cm.control.vario_mode == VarioMode::Vario {
@@ -49,7 +65,10 @@ impl ThermalData {
             }
             self.last_vario_mode = cm.control.vario_mode;
         }
-        if cm.control.vario_mode == VarioMode::SpeedToFly || !cm.control.vario_valid {
+        if cm.control.vario_mode == VarioMode::SpeedToFly
+            || !cm.control.vario_valid
+            || !cm.sensor.heading_available()
+        {
             return;
         }
 
@@ -58,6 +77,43 @@ impl ThermalData {
         if delta.is_finite() {
             self.climb_data[idx] = delta;
             self.measured[idx] = true;
+            self.measured_tick[idx] = now;
+        }
+    }
+
+    /// Verfolgt Beginn und Richtung der laufenden Kurve. Wahr, wenn die Richtung gewechselt hat.
+    fn track_turn(&mut self, cm: &CoreModel, now: u32) -> bool {
+        if !CirclingDirection::is_turning(cm.sensor.turn_rate.to_rad_s()) {
+            self.opposite_since = None;
+            return false;
+        }
+        if cm.control.circling_direction == self.direction {
+            self.opposite_since = None;
+            if now.wrapping_sub(self.last_turning) > TURN_CHANGE_TICKS {
+                self.turn_start = now;
+            }
+            self.last_turning = now;
+            return false;
+        }
+        let since = *self.opposite_since.get_or_insert(now);
+        if now.wrapping_sub(since) < TURN_CHANGE_TICKS {
+            return false;
+        }
+        self.direction = cm.control.circling_direction;
+        self.turn_start = since;
+        self.last_turning = now;
+        self.opposite_since = None;
+        true
+    }
+
+    /// Verwirft alle Sektoren, die vor Beginn der laufenden Kurve gemessen wurden.
+    fn drop_before_turn(&mut self, now: u32) {
+        let turn_age = now.wrapping_sub(self.turn_start);
+        for idx in 0..THERMAL_DATA_CNT {
+            if now.wrapping_sub(self.measured_tick[idx]) > turn_age {
+                self.climb_data[idx] = 0.0;
+                self.measured[idx] = false;
+            }
         }
     }
 
@@ -127,8 +183,12 @@ impl Default for ThermalData {
             measured: [false; THERMAL_DATA_CNT],
             last_vario_mode: VarioMode::SpeedToFly,
             last_fly_mode: FlyMode::StraightFlight,
-            last_direction: CirclingDirection::Right,
+            direction: CirclingDirection::Right,
+            turn_start: 0,
+            last_turning: 0,
+            opposite_since: None,
             last_tick: 0,
+            measured_tick: [0; THERMAL_DATA_CNT],
             best_pos: None,
             worst_pos: None,
         }

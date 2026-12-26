@@ -245,12 +245,14 @@ impl CoreController {
                 sensor_legacy::EULER_ANGLES => {
                     if let Some(value) = rdr.pop_i16() {
                         cm.sensor.euler_roll = norm_mpi_ppi(value);
+                        self.attitude_received(cm);
                     }
                     if let Some(value) = rdr.pop_i16() {
                         cm.sensor.euler_pitch = norm_mpi_ppi(value);
                     }
                     if let Some(value) = rdr.pop_i16() {
                         cm.sensor.euler_yaw = norm_0_2pi(value);
+                        self.heading_received(cm);
                     }
                 }
                 sensor_legacy::ACCELERATION => {
@@ -265,6 +267,7 @@ impl CoreController {
                     if let (Some(tas), Some(ias)) = (rdr.pop_i16(), rdr.pop_i16()) {
                         cm.sensor.airspeed =
                             AirSpeed::from_speeds((ias as f32).km_h(), (tas as f32).km_h());
+                        self.airspeed_received(cm);
                     }
                 }
                 sensor_legacy::ATHMOSPHERE => {
@@ -329,6 +332,7 @@ impl CoreController {
                 sensor_legacy::GPS_SATS => {
                     if let Some(value) = rdr.pop_u8() {
                         cm.sensor.gps_sats = value;
+                        cm.control.gps_last_tick = Some(cm.control.alive_ticks);
                     }
                     if let Some(value) = rdr.pop_u8() {
                         match value {
@@ -385,16 +389,25 @@ impl CoreController {
 
         match frame.specific_id {
             sensor::EULER_ROLL_NICK => {
-                if let Some(roll) = rdr.pop_f32() {
+                let roll = rdr.pop_f32();
+                let pitch = rdr.pop_f32();
+                if let Some(roll) = roll {
                     cm.sensor.euler_roll = into_range_180_180(roll.rad());
                 }
-                if let Some(pitch) = rdr.pop_f32() {
+                if let Some(pitch) = pitch {
                     cm.sensor.euler_pitch = into_range_180_180(pitch.rad());
+                }
+                if roll.is_some() && pitch.is_some() {
+                    self.attitude_received(cm);
                 }
             }
             sensor::EULER_YAW_TURN_RATE => {
                 if let Some(yaw) = rdr.pop_f32() {
                     cm.sensor.euler_yaw = into_range_0_360(yaw.rad());
+                    self.heading_received(cm);
+                } else {
+                    // no heading: do not keep measuring and displaying with the old one
+                    cm.sensor.heading_lost = true;
                 }
                 if let Some(turn_rate) = rdr.pop_f32() {
                     cm.sensor.turn_rate = turn_rate.rad_s();
@@ -406,6 +419,7 @@ impl CoreController {
                 if let Some(tas) = tas {
                     if let Some(ias) = ias {
                         cm.sensor.airspeed = AirSpeed::from_speeds(ias.m_s(), tas.m_s());
+                        self.airspeed_received(cm);
                     }
                 }
             }
@@ -560,6 +574,7 @@ impl CoreController {
             gps::NO_SAT_FIX_TYPE => {
                 if let Some(value) = rdr.pop_u8() {
                     cm.sensor.gps_sats = value;
+                    cm.control.gps_last_tick = Some(cm.control.alive_ticks);
                 }
                 if let Some(value) = rdr.pop_u8() {
                     match value {

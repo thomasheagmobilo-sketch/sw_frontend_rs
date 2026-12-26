@@ -146,22 +146,27 @@ impl CoreController {
                 continue;
             }
 
-            return match idx {
+            let _ = match idx {
                 // rarely sent
-                0 => Some(self.nmea_gprmc(cm)),
-                1 => Some(self.nmea_gpgga(cm)),
-                2 => Some(self.nmea_plarw(cm, true)),
-                3 => Some(self.nmea_plard(cm)),
-                4 => Some(self.nmea_plarb(cm)),
+                0 => self.nmea_gprmc(cm),
+                1 => self.nmea_gpgga(cm),
+                2 => self.nmea_plarw(cm, true),
+                3 => self.nmea_plard(cm),
+                4 => self.nmea_plarb(cm),
 
                 // often sent
-                5 => Some(self.nmea_plarw(cm, false)),
-                6 => Some(self.nmea_plara(cm)),
-                7 => Some(self.nmea_plarv(cm)),
+                5 => self.nmea_plarw(cm, false),
+                6 => self.nmea_plara(cm),
+                7 => self.nmea_plarv(cm),
 
                 // not known
-                _ => None,
+                _ => continue,
             };
+            // Unsinnig große Werte sprengen den Satz: nicht verstümmelt senden
+            if self.nmea_buffer.tx.is_overflow() {
+                continue;
+            }
+            return Some(self.nmea_buffer.tx.sentence());
         }
         None
     }
