@@ -485,6 +485,10 @@ impl CoreController {
             sensor::CONFIG_VALUE => {
                 if let Some(value) = rdr.pop_u32() {
                     let config_id = CanConfigId::from(value as u16);
+                    // Only the answer to the last request, and only for an open editor
+                    if !cm.control.editor.active || self.remote_get_id != Some(config_id) {
+                        return;
+                    }
                     match config_id {
                         CanConfigId::SensTiltRoll
                         | CanConfigId::SensTiltPitch

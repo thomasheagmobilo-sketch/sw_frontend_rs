@@ -97,6 +97,8 @@ pub struct CoreController {
     pub pers_vals: FnvIndexMap<PersistenceId, PersistenceItem, MAX_PERS_IDS>,
     pub nmea_vals: FnvIndexSet<PersistenceId, MAX_PERS_IDS>,
     pub remote_val: Option<(CanConfigId, RemoteConfig)>,
+    /// Config id of the last get request to the sensorbox; only its answer is accepted
+    pub remote_get_id: Option<CanConfigId>,
     queue_to_idle_task: PIdleEvents,
     queue_from_idle_task: CPersistenceItems,
     p_tx_frames: PTxFrames<MAX_TX_FRAMES>,
@@ -148,6 +150,7 @@ impl CoreController {
             nmea_vals: FnvIndexSet::new(),
             pers_vals: FnvIndexMap::new(),
             remote_val: None,
+            remote_get_id: None,
             queue_to_idle_task,
             queue_from_idle_task,
             p_tx_frames,

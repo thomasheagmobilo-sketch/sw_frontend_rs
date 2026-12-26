@@ -474,3 +474,90 @@ fn f37_nettoton_dauerton_wenn_netto_sinkt() {
     assert_eq!(sp.gain, 3, "Probe: Ton an");
     assert!(sp.continuous, "Intervallton, obwohl das Netto sinkt");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Fund 4: Antworten der Sensorbox nur für den gerade angefragten und geöffneten Wert
+// ---------------------------------------------------------------------------------------------
+
+/// CONFIG_VALUE-Antwort der Sensorbox (specific id 0x0f, Kennung u32 + f32)
+fn config_value(id: u32, val: f32) -> Frame {
+    Frame::specific(CanFrame::empty_from_id(0).push_u32(id).push_f32(val), 0x0f, SENSOR)
+}
+
+/// Angezeigte Wertzeile des Editors
+fn zeile(r: &R) -> String {
+    r.cm.control.editor.get_value_line(&r.cm).as_str().to_string()
+}
+
+/// Öffnet Einstellungen > Sensorbox > Init Settings > erster Eintrag (Tilt Roll, id 0x2000)
+fn editor_tilt_roll(r: &mut R) {
+    r.key(KeyEvent::BtnEncS3);
+    r.key(KeyEvent::Rotary2Right);
+    r.key(KeyEvent::Rotary2Right);
+    r.key(KeyEvent::Rotary2Right);
+    r.key(KeyEvent::BtnEnc);
+    assert_eq!(r.cm.control.menu_control.menu.name, "Sensorbox");
+    for _ in 0..6 {
+        r.key(KeyEvent::Rotary2Right);
+    }
+    r.key(KeyEvent::BtnEnc);
+    assert_eq!(r.cm.control.menu_control.menu.name, "Init Settings");
+    r.key(KeyEvent::BtnEnc);
+    assert!(r.cm.control.editor.active && r.cm.control.editor.target == Editable::SensTiltRoll);
+}
+
+#[test]
+fn f4_fremde_antwort_im_mc_editor() {
+    let mut r = R::new();
+    r.key(KeyEvent::Rotary1Right); // MC-Editor
+    assert!(r.cm.control.editor.active);
+    let mc = r.cm.config.mc_cready.to_m_s();
+    r.can(config_value(0x200c, 3.5)); // Antennenbasislänge, nie angefragt
+    r.key(KeyEvent::BtnEnc);
+    assert_eq!(r.cm.config.mc_cready.to_m_s(), mc, "Antennenbasislänge als MC übernommen");
+}
+
+#[test]
+fn f4_fremde_antwort_im_enum_editor() {
+    let mut r = R::new();
+    r.key(KeyEvent::BtnEncS3);
+    r.key(KeyEvent::BtnEnc);
+    r.key(KeyEvent::Rotary2Right);
+    r.key(KeyEvent::Rotary2Right);
+    r.key(KeyEvent::BtnEnc);
+    r.key(KeyEvent::BtnEnc); // Horizontal Speed
+    assert!(r.cm.control.editor.active && r.cm.control.editor.target == Editable::UnitHorizontalSpeed);
+    let vor = r.cm.config.unit_horizontal_speed as u8;
+    r.can(config_value(0x200c, 3.5));
+    r.key(KeyEvent::Rotary2Right);
+    assert_ne!(r.cm.config.unit_horizontal_speed as u8, vor, "Enum-Editor reagiert nicht mehr");
+}
+
+#[test]
+fn f4_verspaetete_antwort_fuer_anderen_wert_wird_ignoriert() {
+    let mut r = R::new();
+    editor_tilt_roll(&mut r);
+    // Antwort für einen anderen Wert (Pitot Offset 0x2003) darf den Tilt-Editor nicht füllen
+    let vorher = zeile(&r);
+    r.can(config_value(0x2003, 0.7));
+    assert_eq!(zeile(&r), vorher, "Antwort für fremden Wert im Editor angezeigt");
+}
+
+#[test]
+fn f4_passende_antwort_wird_angezeigt() {
+    let mut r = R::new();
+    editor_tilt_roll(&mut r);
+    r.can(config_value(0x2000, 0.1)); // rad -> Grad
+    let z = zeile(&r);
+    assert!(z.starts_with("5.7"), "passende Antwort nicht im Editor: {z}");
+}
+
+#[test]
+fn f4_antwort_ohne_offenen_editor_aendert_nichts() {
+    let mut r = R::new();
+    editor_tilt_roll(&mut r);
+    r.cm.control.editor.active = false;
+    let vorher = zeile(&r);
+    r.can(config_value(0x2000, 0.1));
+    assert_eq!(zeile(&r), vorher, "Antwort ohne offenen Editor hat den Editorinhalt verändert");
+}

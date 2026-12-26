@@ -427,6 +427,7 @@ pub fn send_can_config_frame(
     // get command is sent immidiatly, set command after a while, if no new changes are made
     match get_set {
         RemoteConfig::Get => {
+            cc.remote_get_id = Some(config_id);
             let frame = cm.can_frame_remote_config(config_id, get_set);
             if let Some(frame) = frame {
                 let _ = cc.p_tx_frames.enqueue(frame);
