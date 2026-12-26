@@ -289,6 +289,10 @@ pub struct Control {
     pub system_state: SystemState,
     /// Bit pattern of all can bus devices
     pub can_devices: u32,
+    /// Sensor delivers vario values (false until the first vario frame and after 3 s without)
+    pub vario_valid: bool,
+    /// alive_ticks of the last received vario frame
+    pub vario_last_tick: u32,
     /// FlyMode::Circling, FlyMode::StraightFlight
     pub fly_mode: FlyMode,
     /// Last detected circling direction
@@ -344,6 +348,8 @@ impl Default for Control {
             avg_climb_slave_ticks: 0,
             system_state: SystemState::NoCom,
             can_devices: CanActive::None as u32,
+            vario_valid: false,
+            vario_last_tick: 0,
             fly_mode: FlyMode::StraightFlight,
             circling_direction: CirclingDirection::Right,
             vario_mode: VarioMode::Vario,

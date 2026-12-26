@@ -42,7 +42,7 @@ use crate::{
     model::{
         CirclingDirection, DataSource, Overlay1Display, OverlayMode, TypeOfInfo, VarioModeControl,
     },
-    system_of_units::{FloatToSpeed, Speed},
+    system_of_units::{FloatToAngularVelocity, FloatToSpeed, Speed},
     utils::{KeyEvent, PIdleEvents, Pt1},
     CPersistenceItems, CoreModel, DeviceEvent, Editable, Event, IdleEvent, InputPinState,
     PersistenceItem, VarioMode,
@@ -76,6 +76,8 @@ pub enum Timer {
 }
 
 pub const MAX_PERS_IDS: usize = 8;
+/// Ticks (100 ms) without vario frame until the vario values are invalid (3 s)
+const VARIO_TIMEOUT_TICKS: u32 = 30;
 
 pub struct CoreController {
     pub polar: Polar,
@@ -201,8 +203,59 @@ impl CoreController {
         self.polar.recalc_glider(&cm.glider_data);
     }
 
+    /// A vario value arrived from the sensor. After a gap or at start the averages restart with
+    /// the current value, so that they carry no old ballast.
+    pub(crate) fn vario_received(&mut self, cm: &mut CoreModel) {
+        cm.control.vario_last_tick = cm.control.alive_ticks;
+        if cm.control.vario_valid {
+            return;
+        }
+        cm.control.vario_valid = true;
+        let climb_rate = cm.sensor.climb_rate;
+        self.av2_climb_rate.set_value(climb_rate);
+        if cm.control.avg_climb_slave_ticks == 0 {
+            cm.calculated.av2_climb_rate = climb_rate;
+        }
+        let sink_rate = self.polar.sink_rate(cm.sensor.airspeed);
+        let stf = self
+            .polar
+            .speed_to_fly(climb_rate - sink_rate, cm.config.mc_cready)
+            .ias();
+        self.av_speed_to_fly.set_value(stf);
+        cm.calculated.av_speed_to_fly = stf;
+        cm.calculated.interpolated_climb_rate.value = cm.sensor.vario_or_netto_rate;
+        cm.calculated.interpolated_climb_rate.delta = 0.0.m_s();
+    }
+
+    /// No vario value for 3 s: all values derived from the vario become invalid.
+    fn vario_lost(&mut self, cm: &mut CoreModel) {
+        cm.control.vario_valid = false;
+        let zero = 0.0.m_s();
+        cm.sensor.climb_rate = zero;
+        cm.sensor.vario_or_netto_rate = zero;
+        cm.sensor.average_climb_rate = zero;
+        // the turn rate comes from the same box: no phantom circling
+        cm.sensor.turn_rate = 0.0_f32.rad_s();
+        self.av2_climb_rate.set_value(zero);
+        cm.calculated.av2_climb_rate = zero;
+        self.av_speed_to_fly.set_value(zero);
+        cm.calculated.av_speed_to_fly = zero;
+        cm.calculated.speed_to_fly_dif = zero;
+        cm.calculated.interpolated_climb_rate.value = zero;
+        cm.calculated.interpolated_climb_rate.delta = zero;
+    }
+
     fn tick_100ms(&mut self, core_model: &mut CoreModel) {
         core_model.control.alive_ticks = core_model.control.alive_ticks.wrapping_add(1);
+        if core_model.control.vario_valid
+            && core_model
+                .control
+                .alive_ticks
+                .wrapping_sub(core_model.control.vario_last_tick)
+                >= VARIO_TIMEOUT_TICKS
+        {
+            self.vario_lost(core_model);
+        }
         core_model.control.circling_direction = CirclingDirection::from_turn_rate(
             core_model.sensor.turn_rate.to_rad_s(),
             core_model.control.circling_direction,

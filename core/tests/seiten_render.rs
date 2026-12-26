@@ -248,6 +248,8 @@ fn run(center: CenterView, base: BaseDisplay) -> Lauf {
             let t = ms as f32 * 0.001;
             cm.sensor.climb_rate = (1.5 + 1.5 * (t * 0.6).sin()).m_s();
             cm.sensor.vario_or_netto_rate = cm.sensor.climb_rate;
+            // der simulierte Sensor sendet alle 100 ms, sonst gilt der Vario nach 3 s als ausgefallen
+            cm.control.vario_last_tick = cm.control.alive_ticks;
             cm.sensor.euler_roll = roll.rad();
             cm.sensor.euler_yaw = ((t * 18.0) % 360.0).deg();
             let tick = cm.control.alive_ticks;

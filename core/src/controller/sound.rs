@@ -135,6 +135,10 @@ impl SoundControl {
 
     fn vario_sound(&mut self, cm: &mut CoreModel) -> (u16, bool, i8) {
         // calculate sound parameters and push can frame to queue
+        // without vario data from the sensor: be quiet
+        if !cm.control.vario_valid {
+            return (500, true, 0);
+        }
         let cms = &cm.sensor;
         let cmc = &cm.config;
         match cm.control.vario_mode {

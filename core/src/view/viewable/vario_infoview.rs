@@ -247,15 +247,19 @@ fn draw_average_climb_rate<D>(display: &mut D, cm: &CoreModel, pos: Point) -> Re
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let s = match cm.control.avg_climb_rate_src {
-        DataSource::Frontend => cm
-            .config
-            .unit_vertical_speed
-            .value_str(cm.calculated.av2_climb_rate),
-        DataSource::Sensorbox => cm
-            .config
-            .unit_vertical_speed
-            .value_str(cm.sensor.average_climb_rate),
+    let s = if !cm.control.vario_valid {
+        heapless::String::<5>::try_from("--").unwrap()
+    } else {
+        match cm.control.avg_climb_rate_src {
+            DataSource::Frontend => cm
+                .config
+                .unit_vertical_speed
+                .value_str(cm.calculated.av2_climb_rate),
+            DataSource::Sensorbox => cm
+                .config
+                .unit_vertical_speed
+                .value_str(cm.sensor.average_climb_rate),
+        }
     };
     let img1 = Some(Image::new(cm.device_const.images.avg_climb_rate));
     let img2 = Some(cm.config.unit_vertical_speed.image(cm));
@@ -333,10 +337,13 @@ fn draw_speed_to_fly<D>(display: &mut D, cm: &CoreModel, pos: Point) -> Result<(
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let stf = cm
-        .config
-        .unit_horizontal_speed
-        .value_str(cm.calculated.speed_to_fly_1s);
+    let stf = if cm.control.vario_valid {
+        cm.config
+            .unit_horizontal_speed
+            .value_str(cm.calculated.speed_to_fly_1s)
+    } else {
+        heapless::String::<3>::try_from("--").unwrap()
+    };
     let img1 = Some(Image::new(cm.device_const.images.speed_to_fly));
     let img2 = Some(cm.config.unit_horizontal_speed.image(cm));
     draw_centered_line(
@@ -616,10 +623,13 @@ where
     )?;
     let img = cm.config.unit_horizontal_speed.image(cm);
     img.draw(display, sizes.info3_pos, Some(cm.palette().vario.unit))?;
-    let txt = cm
-        .config
-        .unit_horizontal_speed
-        .value_str(cm.calculated.speed_to_fly_1s);
+    let txt = if cm.control.vario_valid {
+        cm.config
+            .unit_horizontal_speed
+            .value_str(cm.calculated.speed_to_fly_1s)
+    } else {
+        heapless::String::<3>::try_from("--").unwrap()
+    };
     cm.device_const.big_font.render_aligned(
         txt.as_str(),
         sizes.info3_pos,
@@ -801,7 +811,7 @@ fn draw_circle_max_min<D>(display: &mut D, cm: &CoreModel, pos: Point) -> Result
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let s = if cm.calculated.circle_max_min_valid {
+    let s = if cm.calculated.circle_max_min_valid && cm.control.vario_valid {
         cm.config
             .unit_vertical_speed
             .value_str(cm.calculated.circle_max_min_last)

@@ -321,6 +321,7 @@ impl CoreController {
                         let climb_rate = ((value as f32) * 0.001).m_s();
                         cm.sensor
                             .set_climb_rate(self, climb_rate, cm.control.vario_netto_mode);
+                        self.vario_received(cm);
                     }
                     if let Some(value) = rdr.pop_i16() {
                         cm.sensor.average_climb_rate = ((value as f32) * 0.001).m_s();
@@ -381,6 +382,7 @@ impl CoreController {
                         .set_climb_rate(self, climb_rate.m_s(), cm.control.vario_netto_mode);
                     cm.control.can_devices |= CanActive::SensorboxLegacy as u32;
                     // vario ok -> canbus ok
+                    self.vario_received(cm);
                 }
                 if let Some(average_climb_rate) = rdr.pop_f32() {
                     cm.sensor.average_climb_rate = average_climb_rate.m_s();

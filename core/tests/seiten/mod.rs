@@ -102,6 +102,9 @@ pub fn circling_model_of(device: &'static DeviceConst) -> CoreModel {
     let mut cm = CoreModel::new(device, 0x1234_5678);
     cm.control.alive_ticks = FLIGHT_TICKS;
     cm.control.fly_mode = FlyMode::Circling;
+    // Die Seitentests setzen die Messwerte direkt; der Vario gilt als vom Sensor geliefert.
+    cm.control.vario_valid = true;
+    cm.control.vario_last_tick = FLIGHT_TICKS;
     cm.sensor.climb_rate = 2.2.m_s();
     cm.sensor.average_climb_rate = 1.8.m_s();
     cm.sensor.euler_roll = 40.0_f32.deg();

@@ -191,14 +191,24 @@ impl Vario {
                     // draw info3 field
                     cm.config.info3_stf.draw(display, cm_1s)?;
 
-                    // draw scal arc
-                    let stf =
-                        num::clamp(-cm.calculated.speed_to_fly_dif.to_km_h() / 10.0, -5.0, 5.0);
-                    let angle_sweep = (sizes.scale_factor * stf).deg();
-                    let col = cm.palette().vario.stf_arc;
-                    Arc::with_center(d_sizes.center, sizes.stf_diameter, 180.0.deg(), angle_sweep)
+                    // draw scal arc (not without vario data)
+                    if cm.control.vario_valid {
+                        let stf = num::clamp(
+                            -cm.calculated.speed_to_fly_dif.to_km_h() / 10.0,
+                            -5.0,
+                            5.0,
+                        );
+                        let angle_sweep = (sizes.scale_factor * stf).deg();
+                        let col = cm.palette().vario.stf_arc;
+                        Arc::with_center(
+                            d_sizes.center,
+                            sizes.stf_diameter,
+                            180.0.deg(),
+                            angle_sweep,
+                        )
                         .into_styled(PrimitiveStyle::with_stroke(col, sizes.stf_width))
                         .draw(display)?;
+                    }
                 }
             }
         }
@@ -260,20 +270,23 @@ impl Vario {
             .rotate(mc_cready_angle)
             .draw_colored(cm.palette().vario.mc_cready, display)?;
 
-        // draw average climb rate marker
-        SimpleIndicator::at_base(
-            (d_sizes.radius - sizes.indicator_len) as i32,
-            d_sizes.center,
-        )
-        .zero_pos(pos::NINE_O_CLOCK)
-        .rotate(avg_climb_angle)
-        .draw_colored(cm.palette().vario.avg_climb, display)?;
-
-        // draw climb rate indicator
-        ClassicIndicator::new(d_sizes.radius as i32, d_sizes.center)
+        // without vario data from the sensor the pointers are not drawn
+        if cm.control.vario_valid {
+            // draw average climb rate marker
+            SimpleIndicator::at_base(
+                (d_sizes.radius - sizes.indicator_len) as i32,
+                d_sizes.center,
+            )
             .zero_pos(pos::NINE_O_CLOCK)
-            .rotate(climb_rate_angle)
-            .draw_colored(cm.palette().vario.needle, display)?;
+            .rotate(avg_climb_angle)
+            .draw_colored(cm.palette().vario.avg_climb, display)?;
+
+            // draw climb rate indicator
+            ClassicIndicator::new(d_sizes.radius as i32, d_sizes.center)
+                .zero_pos(pos::NINE_O_CLOCK)
+                .rotate(climb_rate_angle)
+                .draw_colored(cm.palette().vario.needle, display)?;
+        }
         Ok(())
     }
 }

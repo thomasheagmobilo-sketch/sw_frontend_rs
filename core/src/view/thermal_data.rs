@@ -31,7 +31,7 @@ impl ThermalData {
             }
             self.last_vario_mode = cm.control.vario_mode;
         }
-        if cm.control.vario_mode == VarioMode::SpeedToFly {
+        if cm.control.vario_mode == VarioMode::SpeedToFly || !cm.control.vario_valid {
             return;
         }
 

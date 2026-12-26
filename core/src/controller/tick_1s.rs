@@ -86,6 +86,9 @@ fn speed_to_fly(cm: &mut CoreModel, cc: &mut CoreController) {
             cc.av2_climb_rate.set_value(cm.sensor.climb_rate);
         }
     }
+    // End of slave mode: counts down in every flight mode (not only when circling)
+    let slave = cm.control.avg_climb_slave_ticks > 0;
+    cm.control.avg_climb_slave_ticks = cm.control.avg_climb_slave_ticks.saturating_sub(1);
     match cm.control.fly_mode {
         FlyMode::Circling => {
             // Start measuring thermal climb rate
@@ -104,9 +107,7 @@ fn speed_to_fly(cm: &mut CoreModel, cc: &mut CoreController) {
             }
             cm.control.tcr_mode = TcrMode::Climbing;
             // Calculate thermal climb rate if not in slave mode
-            if cm.control.avg_climb_slave_ticks > 0 {
-                cm.control.avg_climb_slave_ticks -= 1;
-            } else {
+            if !slave {
                 let tcr = {
                     let diff_h = cm.sensor.gps_altitude - cm.control.tcr_start;
                     cm.calculated.thermal_gain = diff_h;
