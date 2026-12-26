@@ -167,7 +167,7 @@ pub fn scene_in(r: f32, bank_deg: f32, tas: f32, off: (f32, f32)) -> Advice {
 }
 
 pub fn scenes() -> Vec<(&'static str, Advice)> {
-    let b = optimum(&POLAR, 3.0, 110.0).bank / DEG;
+    let b = optimum(&POLAR, 2.55, 126.5).bank / DEG;
     let no_polar = Advice {
         status: Status::NoPolar,
         ..Advice::default()

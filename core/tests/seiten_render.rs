@@ -573,7 +573,7 @@ fn controller_schaltet_mit_abstand() {
         if ms % 100 == 0 {
             let t = ms as f32 * 0.001;
             let jitter = if (ms / 100) % 2 == 0 { 0.15 } else { -0.15 };
-            let roll = 40.0 + 6.0 * (t * 0.05).sin() + jitter;
+            let roll = 40.0 - 8.0 * (t * 0.05).sin() + jitter;
             cm.sensor.euler_roll = roll.deg();
             // Nase nach Norden wie in `msg`: der Kern liegt in der Kreismitte
             cm.sensor.euler_yaw = 0.0_f32.deg();

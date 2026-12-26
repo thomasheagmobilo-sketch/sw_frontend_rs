@@ -146,7 +146,8 @@ fn scene(bank_deg: f32, tas: f32, off: (f32, f32), r_known: bool, confidence: f3
 }
 
 fn opt_bank_deg() -> f32 {
-    optimum(&POLAR, W0, R).bank / DEG
+    // Bewertet wird mit der gedämpften Glocke
+    optimum(&POLAR, 0.85 * W0, 1.15 * R).bank / DEG
 }
 
 fn scenes() -> Vec<(&'static str, Advice)> {

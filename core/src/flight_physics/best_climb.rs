@@ -187,6 +187,12 @@ pub fn bessel_i0e(x: f32) -> f32 {
     }
 }
 
+/// Der Schätzer des Sensors überschätzt bei Böen die Spitze des Aufwinds und unterschätzt seine
+/// Breite. Soll-Querneigung und Verlust rechnen deshalb mit einer gedämpften Glocke. Die Werte sind
+/// eine Schätzung aus vier aufgezeichneten Flügen und künstlichen Aufwinden, nicht am Gerät geprüft.
+const W0_CORRECTION: f32 = 0.85;
+const R_CORRECTION: f32 = 1.15;
+
 // ------------------------------------------------------------------ CAN-Frame 0x12c
 
 /// Inhalt des Thermik-Frames des Sensors
@@ -728,15 +734,16 @@ pub fn advise(
     let shift_m = sqrt(shift_right * shift_right + shift_ahead * shift_ahead);
     let shift_bearing = F32Ext::atan2(shift_right, shift_ahead);
 
-    let opt = optimum(polar, msg.w0, msg.r);
+    let (w0, r_thermal) = (msg.w0 * W0_CORRECTION, msg.r * R_CORRECTION);
+    let opt = optimum(polar, w0, r_thermal);
     // Bewertet wird nie mit weniger als der Mindestfahrt zu dieser Querneigung: Wer langsamer
     // fliegt, kreist enger und sinkt nach der Näherungsparabel womöglich weniger – das darf
     // nicht als Gewinn erscheinen, sonst lobt die Ampel den Weg zum Überziehen.
     let v_eval = fs.tas.max(polar.speed_min(fs.roll));
     let r_eval = circle_radius(fs.roll, v_eval);
     let sink = polar.sink(fs.roll, v_eval);
-    let climb_centered_now = mean_lift(msg.w0, msg.r, r_eval, 0.0) - sink;
-    let climb_now = mean_lift(msg.w0, msg.r, r_eval, shift_m) - sink;
+    let climb_centered_now = mean_lift(w0, r_thermal, r_eval, 0.0) - sink;
+    let climb_now = mean_lift(w0, r_thermal, r_eval, shift_m) - sink;
     let loss = (opt.climb - climb_now).max(0.0);
     let loss_shift = (climb_centered_now - climb_now).max(0.0);
     let loss_bank = (opt.climb - climb_centered_now).max(0.0);
@@ -1244,7 +1251,8 @@ mod tests {
     #[test]
     fn verlust_und_ampel() {
         let (w0, rt) = (3.0_f32, 110.0_f32);
-        let o = optimum(&POLAR, w0, rt);
+        // bewertet wird mit 0,85·w0 = 2,55 m/s und 1,15·R = 126,5 m
+        let o = optimum(&POLAR, 2.55, 126.5);
         let v = POLAR.speed_opt(o.bank);
         let r = circle_radius(o.bank, v);
         let fs = FlightState {
@@ -1258,7 +1266,8 @@ mod tests {
         assert!((a.climb_opt - o.climb).abs() < 1e-6);
         // 70 m daneben: Verlust aus der Mittelung über den Kreis, zweiter Weg
         let a = advise(&rx(msg(w0, rt, r, 70.0)), 100, Some(&POLAR), &fs);
-        let soll = mean_lift64(3.0, 110.0, r as f64, 0.0) - mean_lift64(3.0, 110.0, r as f64, 70.0);
+        let soll =
+            mean_lift64(2.55, 126.5, r as f64, 0.0) - mean_lift64(2.55, 126.5, r as f64, 70.0);
         assert!(
             (a.loss_shift as f64 - soll).abs() < 0.003,
             "{} / {soll}",

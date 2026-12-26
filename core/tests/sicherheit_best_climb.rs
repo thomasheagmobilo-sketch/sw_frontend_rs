@@ -144,7 +144,8 @@ fn langsam_wird_nicht_belohnt() {
         v_stall: 20.0,
         ..P
     };
-    let o = optimum(&p, 3.0, 110.0);
+    // Sensor meldet 3,0 m/s und 110 m, bewertet wird mit 0,85·3,0 = 2,55 und 1,15·110 = 126,5
+    let o = optimum(&p, 2.55, 126.5);
     let at = |bank: f32, f: f32| {
         let tas = 20.0 * f * (1.0 / bank.cos()).sqrt();
         fly(&p, centered(3.0, 110.0, bank, tas), bank, tas)
