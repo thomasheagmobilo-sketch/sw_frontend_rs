@@ -268,8 +268,8 @@ fn thermal_assistant_glider_pos(cm: &CoreModel, glider_img: &Image) -> Point {
     }
 }
 
-/// Zeichnet Nord- bzw. Flugzeugsymbol und liefert die Windwinkel. `None`: Der Kurs fehlt, eine
-/// Windrichtung relativ zum Flugzeug ist dann nicht bekannt.
+/// Zeichnet Nord- bzw. Flugzeugsymbol und liefert die Windwinkel. `None`: Der Wind fehlt,
+/// oder der Kurs fehlt und eine Windrichtung relativ zum Flugzeug ist nicht bekannt.
 fn draw_and_calc_wind_basics<D>(
     display: &mut D,
     cm: &CoreModel,
@@ -311,6 +311,10 @@ where
             )
         }
     };
+
+    if cm.sensor.wind_seen.is_lost() || cm.sensor.average_wind_seen.is_lost() {
+        return Ok(None);
+    }
 
     if cm.sensor.airspeed.ias() < 30.0.km_h() {
         angle = 180.0.deg(); // The sensor box should actually do this

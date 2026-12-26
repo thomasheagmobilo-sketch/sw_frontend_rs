@@ -291,7 +291,7 @@ where
         drift_angle += 360.0 // t: 5 h 355 => - 350 correct +10
     }
     let drift_angle = no_minus_zero(drift_angle, 0);
-    let s = if !cm.sensor.heading_available() {
+    let s = if !cm.sensor.heading_available() || !cm.sensor.gps_available() {
         heapless::String::<12>::try_from("--").unwrap_or_default()
     } else if drift_angle > 0.0 {
         tformat!(12, "+{:.0}°", drift_angle).unwrap_or_default()
@@ -321,7 +321,11 @@ where
         // Patch to avoid -0.01 => "FL0-0"
         altitude = 0.0
     }
-    let fl = tformat!(10, "{:03.0}", altitude).unwrap_or_default();
+    let fl = if cm.sensor.pressure_seen.is_lost() {
+        heapless::String::<10>::try_from("--").unwrap_or_default()
+    } else {
+        tformat!(10, "{:03.0}", altitude).unwrap_or_default()
+    };
 
     let img1 = Some(Image::new(cm.device_const.images.flight_level));
     let img2 = None;
@@ -364,7 +368,7 @@ fn draw_true_air_speed<D>(display: &mut D, cm: &CoreModel, pos: Point) -> Result
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let tas = if cm.sensor.airspeed_lost {
+    let tas = if cm.sensor.airspeed_seen.is_lost() {
         heapless::String::try_from("--").unwrap_or_default()
     } else {
         cm.config
@@ -411,7 +415,11 @@ where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
     let tc = cm.sensor.gps_track.to_degrees();
-    let s = tformat!(8, "{:.0}°", tc).unwrap_or_default();
+    let s = if cm.sensor.gps_available() {
+        tformat!(8, "{:.0}°", tc).unwrap_or_default()
+    } else {
+        heapless::String::<8>::try_from("--").unwrap_or_default()
+    };
 
     let img1 = Some(Image::new(cm.device_const.images.true_course));
     let img2 = None;
@@ -430,9 +438,14 @@ fn draw_utc_time<D>(display: &mut D, cm: &CoreModel, pos: Point) -> Result<(), C
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let s = cm.sensor.gps_date_time.to_time_string();
+    let time = cm.sensor.gps_date_time.to_time_string();
+    let s = if cm.sensor.gps_available() {
+        time.as_str()
+    } else {
+        "--"
+    };
     cm.device_const.big_font.render_aligned(
-        s.as_str(),
+        s,
         pos,
         VerticalPosition::Center,
         HorizontalAlignment::Center,
@@ -462,7 +475,11 @@ where
     let ws_str = cm.config.unit_horizontal_speed.value_str(wind_speed);
     let wind_x = pos.x - unit_img.width() as i32 / 2;
     let wind_y = pos.y - (total_height as i32) / 2;
-    let s = tformat!(25, "{:.0}° {}", wind_deg, ws_str.as_str()).unwrap_or_default();
+    let s = if cm.sensor.wind_seen.is_lost() {
+        heapless::String::<25>::try_from("--").unwrap_or_default()
+    } else {
+        tformat!(25, "{:.0}° {}", wind_deg, ws_str.as_str()).unwrap_or_default()
+    };
     let result = cm.device_const.big_font.render_aligned(
         s.as_str(),
         Point::new(wind_x, wind_y),
@@ -484,7 +501,11 @@ where
     let avg_wind_spped = cm.sensor.average_wind.speed();
     let avg_str = cm.config.unit_horizontal_speed.value_str(avg_wind_spped);
     let avg_wind_angle = cm.sensor.average_wind.angle().to_degrees();
-    let avg_txt = tformat!(25, "{:.0}° {}", avg_wind_angle, avg_str.as_str()).unwrap_or_default();
+    let avg_txt = if cm.sensor.average_wind_seen.is_lost() {
+        heapless::String::<25>::try_from("--").unwrap_or_default()
+    } else {
+        tformat!(25, "{:.0}° {}", avg_wind_angle, avg_str.as_str()).unwrap_or_default()
+    };
     let avg_color = cm.palette().vario.wind_diff;
 
     let avg_y = pos.y + (total_height as i32) / 2;
@@ -519,7 +540,11 @@ where
     let wind_str = cm.config.unit_horizontal_speed.value_str(wind_speed);
     let wind_x = pos.x - unit_img.width() as i32 / 2;
     let wind_y = pos.y - (total_height as i32) / 2;
-    let s = tformat!(25, "{:.0}° {}", wind_deg, wind_str.as_str()).unwrap_or_default();
+    let s = if cm.sensor.wind_seen.is_lost() {
+        heapless::String::<25>::try_from("--").unwrap_or_default()
+    } else {
+        tformat!(25, "{:.0}° {}", wind_deg, wind_str.as_str()).unwrap_or_default()
+    };
     let result = cm.device_const.big_font.render_aligned(
         s.as_str(),
         Point::new(wind_x, wind_y),
@@ -541,11 +566,16 @@ where
     let avg_wind_spped = cm.sensor.average_wind.speed();
     let delta_speed = wind_speed - avg_wind_spped;
     let delta_txt = cm.config.unit_horizontal_speed.value_str(delta_speed);
+    let delta_txt = if cm.sensor.wind_seen.is_lost() || cm.sensor.average_wind_seen.is_lost() {
+        "--"
+    } else {
+        delta_txt.as_str()
+    };
     let delta_y = pos.y + (total_height as i32) / 2;
     let delta_color = cm.palette().vario.wind_diff;
 
     cm.device_const.small_font.render_aligned(
-        delta_txt.as_str(),
+        delta_txt,
         Point::new(pos.x, delta_y),
         VerticalPosition::Bottom,
         HorizontalAlignment::Center,
@@ -658,7 +688,7 @@ fn draw_indicated_air_speed<D>(display: &mut D, cm: &CoreModel, pos: Point) -> R
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let ias = if cm.sensor.airspeed_lost {
+    let ias = if cm.sensor.airspeed_seen.is_lost() {
         heapless::String::try_from("--").unwrap_or_default()
     } else {
         cm.config
@@ -687,7 +717,7 @@ where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
     let eas = cm.sensor.airspeed.eas(cm.sensor.g_force);
-    let ve_str = if let Some(eas) = eas.filter(|_| !cm.sensor.airspeed_lost) {
+    let ve_str = if let Some(eas) = eas.filter(|_| !cm.sensor.airspeed_seen.is_lost()) {
         cm.config.unit_horizontal_speed.value_str(eas)
     } else {
         heapless::String::<3>::try_from("--").unwrap()
@@ -754,7 +784,11 @@ where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
     let slip = no_minus_zero(cm.sensor.slip_angle.to_degrees(), 0);
-    let s = tformat!(8, "{:.0}°", slip).unwrap_or_default();
+    let s = if cm.sensor.slip_seen.is_lost() {
+        heapless::String::<8>::try_from("--").unwrap_or_default()
+    } else {
+        tformat!(8, "{:.0}°", slip).unwrap_or_default()
+    };
     draw_centered_line(
         display,
         pos,
@@ -792,7 +826,11 @@ where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
     let g = no_minus_zero(cm.sensor.g_force.to_m_s2() / 9.81, 2);
-    let s = tformat!(10, "{:.2}", g).unwrap_or_default();
+    let s = if cm.sensor.g_force_seen.is_lost() {
+        heapless::String::<10>::try_from("--").unwrap_or_default()
+    } else {
+        tformat!(10, "{:.2}", g).unwrap_or_default()
+    };
     draw_centered_line(
         display,
         pos,

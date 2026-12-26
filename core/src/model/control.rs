@@ -298,14 +298,6 @@ pub struct Control {
     pub vario_valid: bool,
     /// alive_ticks of the last received vario frame
     pub vario_last_tick: u32,
-    /// alive_ticks of the last received attitude frame (None: none yet or timed out)
-    pub attitude_last_tick: Option<u32>,
-    /// alive_ticks of the last received heading (None: none yet or timed out)
-    pub heading_last_tick: Option<u32>,
-    /// alive_ticks of the last received airspeed frame (None: none yet or timed out)
-    pub airspeed_last_tick: Option<u32>,
-    /// alive_ticks of the last received frame with the GPS state (None: none yet or timed out)
-    pub gps_last_tick: Option<u32>,
     /// FlyMode::Circling, FlyMode::StraightFlight
     pub fly_mode: FlyMode,
     /// Last detected circling direction
@@ -363,10 +355,6 @@ impl Default for Control {
             can_devices: CanActive::None as u32,
             vario_valid: false,
             vario_last_tick: 0,
-            attitude_last_tick: None,
-            heading_last_tick: None,
-            airspeed_last_tick: None,
-            gps_last_tick: None,
             fly_mode: FlyMode::StraightFlight,
             circling_direction: CirclingDirection::Right,
             vario_mode: VarioMode::Vario,

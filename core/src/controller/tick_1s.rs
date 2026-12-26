@@ -202,10 +202,6 @@ fn can_heartbeat(cm: &mut CoreModel, cc: &mut CoreController) {
             _ => SystemState::CanOk,
         }
     } else {
-        // Ohne Vario-Frames kann das GPS trotzdem leben: nur bei dessen Ausfall löschen
-        if cm.control.gps_last_tick.is_none() {
-            cm.sensor.gps_state = GpsState::NoGps;
-        }
         SystemState::NoCom
     };
     cm.control.can_devices = 0;

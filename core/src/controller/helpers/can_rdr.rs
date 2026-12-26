@@ -12,12 +12,19 @@ use crate::{
     AirSpeed, Angle, CanFrame, CoreController, CoreModel, Date, DateTime, Density, F64ToCoord,
     FloatToAcceleration, FloatToAngularVelocity, FloatToDensity, FloatToLength, FloatToMass,
     FloatToPressure, FloatToSpeed, Frame, GenericFrame, GenericId, Latitude, Longitude,
-    PersistenceId, SpecificFrame, SwVersion, Variant, VarioMode, DEGREE_PER_RAD,
+    PersistenceId, Reader, SpecificFrame, Speed, SwVersion, Variant, VarioMode, DEGREE_PER_RAD,
 };
 use embedded_graphics::prelude::AngleUnit;
 
 use super::CanConfigId;
 use crate::flight_physics::best_climb::ThermalMsg;
+
+/// Windrichtung und -geschwindigkeit; `None`, wenn eine fehlt oder unbrauchbar ist
+fn pop_wind(rdr: &mut Reader) -> Option<(Angle, Speed)> {
+    let angle = rdr.pop_f32()?;
+    let speed = rdr.pop_f32()?;
+    (angle.is_finite() && speed.is_finite()).then(|| (angle.rad(), speed.m_s()))
+}
 
 /// Air density in kg/m^3 that the polar can work with (sea level 1.225)
 fn density_is_plausible(density: Density) -> bool {
@@ -245,19 +252,20 @@ impl CoreController {
                 sensor_legacy::EULER_ANGLES => {
                     if let Some(value) = rdr.pop_i16() {
                         cm.sensor.euler_roll = norm_mpi_ppi(value);
-                        self.attitude_received(cm);
+                        cm.sensor.attitude_seen.received(cm.control.alive_ticks);
                     }
                     if let Some(value) = rdr.pop_i16() {
                         cm.sensor.euler_pitch = norm_mpi_ppi(value);
                     }
                     if let Some(value) = rdr.pop_i16() {
                         cm.sensor.euler_yaw = norm_0_2pi(value);
-                        self.heading_received(cm);
+                        cm.sensor.heading_seen.received(cm.control.alive_ticks);
                     }
                 }
                 sensor_legacy::ACCELERATION => {
                     if let Some(value) = rdr.pop_i16() {
                         cm.sensor.g_force = ((value as f32) * 0.001).m_s2();
+                        cm.sensor.g_force_seen.received(cm.control.alive_ticks);
                     }
                     if let Some(value) = rdr.pop_i16() {
                         cm.sensor.vertical_g_force = ((value as f32) * 0.001).m_s2();
@@ -267,12 +275,13 @@ impl CoreController {
                     if let (Some(tas), Some(ias)) = (rdr.pop_i16(), rdr.pop_i16()) {
                         cm.sensor.airspeed =
                             AirSpeed::from_speeds((ias as f32).km_h(), (tas as f32).km_h());
-                        self.airspeed_received(cm);
+                        cm.sensor.airspeed_seen.received(cm.control.alive_ticks);
                     }
                 }
                 sensor_legacy::ATHMOSPHERE => {
                     if let Some(value) = rdr.pop_u32() {
                         cm.sensor.pressure = (value as f32).pa();
+                        cm.sensor.pressure_seen.received(cm.control.alive_ticks);
                     }
                     if let Some(value) = rdr.pop_u32() {
                         let density = (value as f32).g_m3();
@@ -332,7 +341,7 @@ impl CoreController {
                 sensor_legacy::GPS_SATS => {
                     if let Some(value) = rdr.pop_u8() {
                         cm.sensor.gps_sats = value;
-                        cm.control.gps_last_tick = Some(cm.control.alive_ticks);
+                        cm.sensor.gps_seen.received(cm.control.alive_ticks);
                     }
                     if let Some(value) = rdr.pop_u8() {
                         match value {
@@ -345,6 +354,7 @@ impl CoreController {
                 sensor_legacy::TURN_COORD => {
                     if let Some(value) = rdr.pop_i16() {
                         cm.sensor.slip_angle = ((value as f32) * 0.001).rad();
+                        cm.sensor.slip_seen.received(cm.control.alive_ticks);
                     }
                     if let Some(value) = rdr.pop_i16() {
                         cm.sensor.turn_rate = ((value as f32) * 0.001).rad_s();
@@ -371,12 +381,14 @@ impl CoreController {
                             .wind_vector
                             .set_angle(((angle as f32) * 0.001).rad());
                         cm.sensor.wind_vector.set_speed((speed as f32).km_h());
+                        cm.sensor.wind_seen.received(cm.control.alive_ticks);
                     }
                     if let (Some(angle), Some(speed)) = (rdr.pop_i16(), rdr.pop_i16()) {
                         cm.sensor
                             .average_wind
                             .set_angle(((angle as f32) * 0.001).rad());
                         cm.sensor.average_wind.set_speed((speed as f32).km_h());
+                        cm.sensor.average_wind_seen.received(cm.control.alive_ticks);
                     }
                 }
                 _ => (), // all other frames are ignored
@@ -398,16 +410,16 @@ impl CoreController {
                     cm.sensor.euler_pitch = into_range_180_180(pitch.rad());
                 }
                 if roll.is_some() && pitch.is_some() {
-                    self.attitude_received(cm);
+                    cm.sensor.attitude_seen.received(cm.control.alive_ticks);
                 }
             }
             sensor::EULER_YAW_TURN_RATE => {
                 if let Some(yaw) = rdr.pop_f32() {
                     cm.sensor.euler_yaw = into_range_0_360(yaw.rad());
-                    self.heading_received(cm);
+                    cm.sensor.heading_seen.received(cm.control.alive_ticks);
                 } else {
                     // no heading: do not keep measuring and displaying with the old one
-                    cm.sensor.heading_lost = true;
+                    cm.sensor.heading_seen.clear();
                 }
                 if let Some(turn_rate) = rdr.pop_f32() {
                     cm.sensor.turn_rate = turn_rate.rad_s();
@@ -419,7 +431,7 @@ impl CoreController {
                 if let Some(tas) = tas {
                     if let Some(ias) = ias {
                         cm.sensor.airspeed = AirSpeed::from_speeds(ias.m_s(), tas.m_s());
-                        self.airspeed_received(cm);
+                        cm.sensor.airspeed_seen.received(cm.control.alive_ticks);
                     }
                 }
             }
@@ -441,24 +453,23 @@ impl CoreController {
                 }
             }
             sensor::WIND_DIR_SPEED => {
-                if let Some(wind_dir) = rdr.pop_f32() {
-                    cm.sensor.wind_vector.set_angle(wind_dir.rad());
-                }
-                if let Some(wind_speed) = rdr.pop_f32() {
-                    cm.sensor.wind_vector.set_speed(wind_speed.m_s());
+                if let Some((angle, speed)) = pop_wind(&mut rdr) {
+                    cm.sensor.wind_vector.set_angle(angle);
+                    cm.sensor.wind_vector.set_speed(speed);
+                    cm.sensor.wind_seen.received(cm.control.alive_ticks);
                 }
             }
             sensor::AV_WIND_DIR_SPEED => {
-                if let Some(avg_wind_dir) = rdr.pop_f32() {
-                    cm.sensor.average_wind.set_angle(avg_wind_dir.rad());
-                }
-                if let Some(avg_wind_speed) = rdr.pop_f32() {
-                    cm.sensor.average_wind.set_speed(avg_wind_speed.m_s());
+                if let Some((angle, speed)) = pop_wind(&mut rdr) {
+                    cm.sensor.average_wind.set_angle(angle);
+                    cm.sensor.average_wind.set_speed(speed);
+                    cm.sensor.average_wind_seen.received(cm.control.alive_ticks);
                 }
             }
             sensor::AMB_PRESS_AIR_DENS => {
                 if let Some(pressure) = rdr.pop_f32() {
                     cm.sensor.pressure = pressure.pa();
+                    cm.sensor.pressure_seen.received(cm.control.alive_ticks);
                     cm.sensor
                         .pressure_altitude
                         .set_static_pressure(cm.sensor.pressure);
@@ -473,6 +484,7 @@ impl CoreController {
             sensor::G_FORCE_VERTICAL_GF => {
                 if let Some(g_force) = rdr.pop_f32() {
                     cm.sensor.g_force = g_force.m_s2();
+                    cm.sensor.g_force_seen.received(cm.control.alive_ticks);
                 }
                 if let Some(vertical_g_force) = rdr.pop_f32() {
                     cm.sensor.vertical_g_force = vertical_g_force.m_s2();
@@ -481,6 +493,7 @@ impl CoreController {
             sensor::SLIP_PITCH_ANGLE => {
                 if let Some(slip_angle) = rdr.pop_f32() {
                     cm.sensor.slip_angle = slip_angle.rad();
+                    cm.sensor.slip_seen.received(cm.control.alive_ticks);
                 }
                 if let Some(nick_angle) = rdr.pop_f32() {
                     cm.sensor.nick_angle = nick_angle.rad();
@@ -574,7 +587,7 @@ impl CoreController {
             gps::NO_SAT_FIX_TYPE => {
                 if let Some(value) = rdr.pop_u8() {
                     cm.sensor.gps_sats = value;
-                    cm.control.gps_last_tick = Some(cm.control.alive_ticks);
+                    cm.sensor.gps_seen.received(cm.control.alive_ticks);
                 }
                 if let Some(value) = rdr.pop_u8() {
                     match value {

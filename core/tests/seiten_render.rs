@@ -529,6 +529,10 @@ fn old_sensor(case: usize, feed_ms: u32) -> (Status, bool, Fb) {
             cm.config.base_display = BaseDisplay::BestClimb;
             controller!(&mut cm)
         }
+        3 => {
+            cm.config.center_circling = CenterView::None;
+            controller!(&mut cm)
+        }
         _ => {
             cm.config.center_circling = CenterView::BestClimb;
             controller!(&mut cm)
@@ -540,6 +544,10 @@ fn old_sensor(case: usize, feed_ms: u32) -> (Status, bool, Fb) {
         if ms % 100 == 0 {
             cm.sensor.euler_roll = roll.rad();
             cm.sensor.euler_yaw = ((ms as f32 * 0.018) % 360.0).deg();
+            let now = cm.control.alive_ticks;
+            cm.sensor.attitude_seen.received(now);
+            cm.sensor.heading_seen.received(now);
+            cm.sensor.airspeed_seen.received(now);
             // ohne Drehrate schaltet der Controller nach wenigen Sekunden auf Geradeausflug
             cm.sensor.turn_rate = 0.3.rad_s();
             if ms <= feed_ms {
@@ -626,7 +634,8 @@ fn controller_schaltet_mit_abstand() {
 
 #[test]
 fn alter_sensor_zeigt_keine_daten() {
-    let none = page(CenterView::None, &Advice::default());
+    // derselbe Ausfall ohne Mitte: die Infofelder zeigen dort ebenfalls "--"
+    let (_, _, none) = old_sensor(3, 0);
     for case in [0usize, 1] {
         let (status, was_ok, fb) = old_sensor(case, 0);
         assert!(status == Status::NoData && !was_ok, "Fall {case}");

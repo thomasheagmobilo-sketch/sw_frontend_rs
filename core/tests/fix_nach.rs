@@ -277,16 +277,16 @@ fn totalausfall_macht_lage_kurs_und_fahrt_ungueltig() {
     let mut r = R::new();
     r.fliege(100, 0.0);
     assert!(r.cm.sensor.roll_pitch_available() && r.cm.sensor.heading_available());
-    assert!(!r.cm.sensor.airspeed_lost && r.cm.thermal_climb_available());
+    assert!(!r.cm.sensor.airspeed_seen.is_lost() && r.cm.thermal_climb_available());
     for _ in 0..50 {
         r.schritt(&[]);
     }
     assert!(!r.cm.sensor.roll_pitch_available());
     assert!(!r.cm.sensor.heading_available());
-    assert!(r.cm.sensor.airspeed_lost && !r.cm.thermal_climb_available());
+    assert!(r.cm.sensor.airspeed_seen.is_lost() && !r.cm.thermal_climb_available());
     r.fliege(12, 0.0);
     assert!(r.cm.sensor.roll_pitch_available() && r.cm.sensor.heading_available());
-    assert!(!r.cm.sensor.airspeed_lost && r.cm.thermal_climb_available());
+    assert!(!r.cm.sensor.airspeed_seen.is_lost() && r.cm.thermal_climb_available());
 }
 
 /// Die Anzeige hängt nach dem Ausfall nicht mehr von den letzten Werten ab.

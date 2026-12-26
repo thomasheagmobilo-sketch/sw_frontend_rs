@@ -105,6 +105,20 @@ pub fn circling_model_of(device: &'static DeviceConst) -> CoreModel {
     // Die Seitentests setzen die Messwerte direkt; der Vario gilt als vom Sensor geliefert.
     cm.control.vario_valid = true;
     cm.control.vario_last_tick = FLIGHT_TICKS;
+    cm.sensor.gps_state = GpsState::PosAvail;
+    for seen in [
+        &mut cm.sensor.airspeed_seen,
+        &mut cm.sensor.attitude_seen,
+        &mut cm.sensor.heading_seen,
+        &mut cm.sensor.wind_seen,
+        &mut cm.sensor.average_wind_seen,
+        &mut cm.sensor.pressure_seen,
+        &mut cm.sensor.g_force_seen,
+        &mut cm.sensor.slip_seen,
+        &mut cm.sensor.gps_seen,
+    ] {
+        seen.received(FLIGHT_TICKS);
+    }
     cm.sensor.climb_rate = 2.2.m_s();
     cm.sensor.average_climb_rate = 1.8.m_s();
     cm.sensor.euler_roll = 40.0_f32.deg();

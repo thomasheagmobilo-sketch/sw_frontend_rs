@@ -240,7 +240,7 @@ impl DeviceLineView {
             },
             DeviceLineView::Ias => LineInfo {
                 name: "IAS: ",
-                value: if cm.sensor.airspeed_lost {
+                value: if cm.sensor.airspeed_seen.is_lost() {
                     tformat!(30, "-").unwrap_or_default()
                 } else {
                     tformat!(30, "{:.0} km/h", cm.sensor.airspeed.ias().to_km_h())
@@ -249,7 +249,7 @@ impl DeviceLineView {
             },
             DeviceLineView::Tas => LineInfo {
                 name: "TAS: ",
-                value: if cm.sensor.airspeed_lost {
+                value: if cm.sensor.airspeed_seen.is_lost() {
                     tformat!(30, "-").unwrap_or_default()
                 } else {
                     tformat!(30, "{:.0} km/h", cm.sensor.airspeed.tas().to_km_h())
@@ -258,35 +258,54 @@ impl DeviceLineView {
             },
             DeviceLineView::Density => LineInfo {
                 name: "Density: ",
-                value: tformat!(30, "{:.3} kg/m³", cm.sensor.density.to_kg_m3())
-                    .unwrap_or_default(),
+                value: if cm.sensor.pressure_seen.is_lost() {
+                    tformat!(30, "-").unwrap_or_default()
+                } else {
+                    tformat!(30, "{:.3} kg/m³", cm.sensor.density.to_kg_m3()).unwrap_or_default()
+                },
             },
             DeviceLineView::Gforce => LineInfo {
                 name: "G-Force: ",
-                value: tformat!(
-                    30,
-                    "{:.1} m/s²",
-                    no_minus_zero(cm.sensor.g_force.to_m_s2(), 1)
-                )
-                .unwrap_or_default(),
+                value: if cm.sensor.g_force_seen.is_lost() {
+                    tformat!(30, "-").unwrap_or_default()
+                } else {
+                    tformat!(
+                        30,
+                        "{:.1} m/s²",
+                        no_minus_zero(cm.sensor.g_force.to_m_s2(), 1)
+                    )
+                    .unwrap_or_default()
+                },
             },
             DeviceLineView::GnssAltitude => LineInfo {
                 name: "Altitude: ",
-                value: tformat!(
-                    30,
-                    "{:.0} m",
-                    no_minus_zero(cm.sensor.gps_altitude.to_m(), 0)
-                )
-                .unwrap_or_default(),
+                value: if !cm.sensor.gps_available() {
+                    tformat!(30, "-").unwrap_or_default()
+                } else {
+                    tformat!(
+                        30,
+                        "{:.0} m",
+                        no_minus_zero(cm.sensor.gps_altitude.to_m(), 0)
+                    )
+                    .unwrap_or_default()
+                },
             },
             DeviceLineView::GnssGroundSpeed => LineInfo {
                 name: "Groundspeed: ",
-                value: tformat!(30, "{:.0} km/h", cm.sensor.gps_ground_speed.to_km_h())
-                    .unwrap_or_default(),
+                value: if !cm.sensor.gps_available() {
+                    tformat!(30, "-").unwrap_or_default()
+                } else {
+                    tformat!(30, "{:.0} km/h", cm.sensor.gps_ground_speed.to_km_h())
+                        .unwrap_or_default()
+                },
             },
             DeviceLineView::GnssTrack => LineInfo {
                 name: "Track: ",
-                value: tformat!(30, "{:.0}°", cm.sensor.gps_track.to_degrees()).unwrap_or_default(),
+                value: if !cm.sensor.gps_available() {
+                    tformat!(30, "-").unwrap_or_default()
+                } else {
+                    tformat!(30, "{:.0}°", cm.sensor.gps_track.to_degrees()).unwrap_or_default()
+                },
             },
             DeviceLineView::GnssHeading => LineInfo {
                 name: "Heading: ",
@@ -371,25 +390,37 @@ impl DeviceLineView {
             },
             DeviceLineView::NickAngle => LineInfo {
                 name: "Nick Angle: ",
-                value: tformat!(
-                    30,
-                    "{:.0}°",
-                    no_minus_zero(cm.sensor.nick_angle.to_degrees(), 0)
-                )
-                .unwrap_or_default(),
+                value: if cm.sensor.slip_seen.is_lost() {
+                    tformat!(30, "-").unwrap_or_default()
+                } else {
+                    tformat!(
+                        30,
+                        "{:.0}°",
+                        no_minus_zero(cm.sensor.nick_angle.to_degrees(), 0)
+                    )
+                    .unwrap_or_default()
+                },
             },
             DeviceLineView::Pressure => LineInfo {
                 name: "Pressure: ",
-                value: tformat!(30, "{:.1} hPa", cm.sensor.pressure.to_hpa()).unwrap_or_default(),
+                value: if cm.sensor.pressure_seen.is_lost() {
+                    tformat!(30, "-").unwrap_or_default()
+                } else {
+                    tformat!(30, "{:.1} hPa", cm.sensor.pressure.to_hpa()).unwrap_or_default()
+                },
             },
             DeviceLineView::SlipAngle => LineInfo {
                 name: "Slip Angle: ",
-                value: tformat!(
-                    30,
-                    "{:.1} °",
-                    no_minus_zero(cm.sensor.slip_angle.to_degrees(), 1)
-                )
-                .unwrap_or_default(),
+                value: if cm.sensor.slip_seen.is_lost() {
+                    tformat!(30, "-").unwrap_or_default()
+                } else {
+                    tformat!(
+                        30,
+                        "{:.1} °",
+                        no_minus_zero(cm.sensor.slip_angle.to_degrees(), 1)
+                    )
+                    .unwrap_or_default()
+                },
             },
             DeviceLineView::TurnRate => LineInfo {
                 name: "Turn Rate: ",
