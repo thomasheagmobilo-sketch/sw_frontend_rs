@@ -151,7 +151,7 @@ impl SoundControl {
                 } else {
                     (
                         (cmc.snd_center_freq * (cmc.snd_exp_mul * climb_rate).exp()) as u16,
-                        cms.climb_rate.to_m_s() < 0.0,
+                        climb_rate < 0.0,
                         cmc.volume,
                     )
                 }

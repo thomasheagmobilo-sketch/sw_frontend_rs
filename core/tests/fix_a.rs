@@ -332,3 +332,145 @@ fn f3_gueltiger_kurzer_frame_wird_uebernommen() {
     r.can(sys(0, &[17]));
     assert_eq!(r.cm.config.volume, 17, "gültiger 3-Byte-Frame verworfen");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Fund 17: unsinnige Luftdichte aus dem Sensor
+// ---------------------------------------------------------------------------------------------
+
+fn dichte_frame(rho: f32) -> Frame {
+    spec(SENSOR, 6, 90_000.0, rho)
+}
+
+#[test]
+fn f17_dichte_null_und_negativ_werden_abgewiesen() {
+    for rho in [0.0_f32, -1.0, 0.05, 5.0, f32::NAN] {
+        let mut r = R::new();
+        r.can(dichte_frame(1.1));
+        assert!((r.cm.sensor.density.to_kg_m3() - 1.1).abs() < 1e-4, "Probe: gültige Dichte");
+        r.can(dichte_frame(rho));
+        assert!(
+            (r.cm.sensor.density.to_kg_m3() - 1.1).abs() < 1e-4,
+            "Dichte {rho} übernommen, ist {}",
+            r.cm.sensor.density.to_kg_m3()
+        );
+        // und die Polare bleibt endlich
+        r.run(3000);
+        assert!(r.cm.calculated.speed_to_fly.ias().to_km_h().is_finite());
+    }
+}
+
+#[test]
+fn f17_gueltige_dichte_wird_uebernommen() {
+    let mut r = R::new();
+    for rho in [0.25_f32, 0.9, 1.225, 1.55] {
+        r.can(dichte_frame(rho));
+        assert!((r.cm.sensor.density.to_kg_m3() - rho).abs() < 1e-4, "Dichte {rho} abgelehnt");
+    }
+}
+
+#[test]
+fn f17_altes_atmosphaerenframe_dichte_null() {
+    let mut r = R::new();
+    let atm = |d: u32| Frame::Legacy(CanFrame::empty_from_id(0x109).push_u32(90_000).push_u32(d));
+    r.can(atm(1100)); // g/m^3
+    assert!((r.cm.sensor.density.to_kg_m3() - 1.1).abs() < 1e-3, "Probe: gültige Dichte");
+    r.can(atm(0));
+    assert!(
+        (r.cm.sensor.density.to_kg_m3() - 1.1).abs() < 1e-3,
+        "Dichte 0 übernommen: {}",
+        r.cm.sensor.density.to_kg_m3()
+    );
+    r.can(atm(1200));
+    assert!((r.cm.sensor.density.to_kg_m3() - 1.2).abs() < 1e-3, "gültige Dichte abgelehnt");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fund 21: Wasserballast über CAN nur im gültigen Bereich
+// ---------------------------------------------------------------------------------------------
+
+fn ballast_r() -> R {
+    let mut r = R::new();
+    r.cm.glider_data.basic_glider_data.max_ballast = 200.0;
+    r.cm.glider_data.water_ballast = 100.0.kg();
+    r
+}
+
+fn mit_f32(id: u16, v: f32) -> Frame {
+    let mut b = vec![0u8, 0];
+    b.extend_from_slice(&v.to_le_bytes());
+    sys(id, &b)
+}
+
+#[test]
+fn f21_ballastanteil_ausserhalb_0_bis_1_wird_abgewiesen() {
+    for f in [5.0_f32, -2.0, 1.01, -0.01] {
+        let mut r = ballast_r();
+        r.can(mit_f32(10, f));
+        assert_eq!(
+            r.cm.glider_data.water_ballast.to_kg(),
+            100.0,
+            "Anteil {f} verstellt den Ballast auf {} kg",
+            r.cm.glider_data.water_ballast.to_kg()
+        );
+    }
+}
+
+#[test]
+fn f21_ballastanteil_im_bereich_wird_uebernommen() {
+    let mut r = ballast_r();
+    r.can(mit_f32(10, 0.25));
+    assert!((r.cm.glider_data.water_ballast.to_kg() - 50.0).abs() < 0.01);
+    r.can(mit_f32(10, 1.0));
+    assert!((r.cm.glider_data.water_ballast.to_kg() - 200.0).abs() < 0.01);
+    r.can(mit_f32(10, 0.0));
+    assert_eq!(r.cm.glider_data.water_ballast.to_kg(), 0.0);
+}
+
+#[test]
+fn f21_ballast_direktwert_ausserhalb_0_bis_max_wird_abgewiesen() {
+    for kg in [-5.0_f32, 500.0] {
+        let mut r = ballast_r();
+        r.can(mit_f32(2, kg));
+        assert_eq!(
+            r.cm.glider_data.water_ballast.to_kg(),
+            100.0,
+            "Ballast {kg} kg übernommen"
+        );
+    }
+    let mut r = ballast_r();
+    r.can(mit_f32(2, 150.0));
+    assert!((r.cm.glider_data.water_ballast.to_kg() - 150.0).abs() < 0.01);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fund 37: Dauerton im Netto-Betrieb richtet sich nach dem Netto-Wert, nicht nach dem Rohsteigen
+// ---------------------------------------------------------------------------------------------
+
+/// Rohsteigen -1,2 m/s, Netto +0,5 m/s: hoher Ton, aber Intervallton (Luft steigt).
+#[test]
+fn f37_nettoton_intervall_wenn_netto_steigt() {
+    let mut r = R::new();
+    r.cm.config.vario_lower_limit = (-0.1).m_s();
+    r.cm.config.vario_upper_limit = 0.1.m_s();
+    r.run_with(3, &|_| sensor_frames(-1.2, -1.2));
+    r.cm.sensor.vario_or_netto_rate = 0.5.m_s();
+    r.run(200);
+    let sp = &r.cm.calculated.sound_params;
+    assert_eq!(sp.gain, 3, "Probe: Ton an");
+    assert!(sp.frequency > r.cm.config.snd_center_freq as u16, "Probe: Ton über Mitte");
+    assert!(!sp.continuous, "Dauerton, obwohl das Netto steigt");
+}
+
+/// Gegenprobe: Netto sinkt -> Dauerton, auch wenn das Rohsteigen positiv wäre.
+#[test]
+fn f37_nettoton_dauerton_wenn_netto_sinkt() {
+    let mut r = R::new();
+    r.cm.config.vario_lower_limit = (-0.1).m_s();
+    r.cm.config.vario_upper_limit = 0.1.m_s();
+    r.run_with(3, &|_| sensor_frames(1.2, 1.2));
+    r.cm.sensor.vario_or_netto_rate = (-0.5).m_s();
+    r.run(200);
+    let sp = &r.cm.calculated.sound_params;
+    assert_eq!(sp.gain, 3, "Probe: Ton an");
+    assert!(sp.continuous, "Intervallton, obwohl das Netto sinkt");
+}
