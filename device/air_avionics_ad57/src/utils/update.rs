@@ -78,7 +78,11 @@ fn update_available_private(fs: &mut FileSys) -> Option<SwVersion> {
 
         let flash_offset = (STORAGE - BEGIN_FLASH) as u32;
 
-        NorFlash::erase(&mut unlocked_flash, flash_offset, flash_offset + image_size).unwrap();
+        // Zu große Bilder vor dem Löschen ablehnen; Löschfehler nicht als Panic
+        if image_size > corelib::MAX_FW_IMAGE_SIZE {
+            return None;
+        }
+        NorFlash::erase(&mut unlocked_flash, flash_offset, flash_offset + image_size).ok()?;
 
         // write image file to flash memory
         let mut buffer = [0_u8; 512];

@@ -11,7 +11,7 @@ use stm32h7xx_hal::{
 
 pub struct IdleLoop {
     amplifier: Amplifier<I2cManager>,
-    eeprom: Eeprom<Storage<I2cManager, I2cError>>,
+    eeprom: Option<Eeprom<Storage<I2cManager, I2cError>>>,
     queue_to_idle_task: CIdleEvents,
     queue_from_idle_task: PPersistenceItems,
     q_events: &'static QEvents,
@@ -29,8 +29,9 @@ impl IdleLoop {
         cm: &mut CoreModel,
         dc: &mut DevController,
     ) -> Self {
-        let i2c = I2cManager::new(i2c);
-        let eeprom = Storage::new(i2c).unwrap();
+        let _i2c = I2cManager::new(i2c);
+        // Bis zu dreimal versuchen. Fehlt der EEPROM, läuft das Gerät mit Standardwerten weiter.
+        let eeprom = (0..corelib::EEPROM_TRIES).find_map(|_| Storage::new(I2cManager::clone()).ok());
         let amplifier = Amplifier::new(I2cManager::clone());
         dc.core().recalc_glider(cm);
 
@@ -80,12 +81,14 @@ impl IdleLoop {
 
             if restore_eeprom_items {
                 // load all PersistencItems from eeprom and push the to application
-                for item in self.eeprom.iter_over(corelib::EepromTopic::ConfigValues) {
-                    while !self.queue_from_idle_task.ready() {
-                        // wait for space in Queue
-                        rtic::export::wfi()
+                if let Some(eeprom) = self.eeprom.as_mut() {
+                    for item in eeprom.iter_over(corelib::EepromTopic::ConfigValues) {
+                        while !self.queue_from_idle_task.ready() {
+                            // wait for space in Queue
+                            rtic::export::wfi()
+                        }
+                        let _ = self.queue_from_idle_task.enqueue(item);
                     }
-                    let _ = self.queue_from_idle_task.enqueue(item);
                 }
                 restore_eeprom_items = false;
             }
@@ -95,14 +98,23 @@ impl IdleLoop {
                 match idle_event {
                     IdleEvent::SetEepromItem(item) => {
                         trace!("Save to EEPROM '{:?}'", item.id);
-                        self.eeprom.write_item(item).unwrap();
+                        // bis zu dreimal versuchen, danach den Fehler verwerfen (kein Absturz)
+                        if let Some(eeprom) = self.eeprom.as_mut() {
+                            let watchdog = &mut self.watchdog;
+                            let _ = eeprom.write_item_retry(item, &mut || watchdog.feed());
+                        }
                     }
                     IdleEvent::ClearEepromItems(items_list) => {
-                        self.eeprom.delete_items_list(items_list).unwrap();
+                        if let Some(eeprom) = self.eeprom.as_mut() {
+                            let watchdog = &mut self.watchdog;
+                            let _ = eeprom.delete_items_list_retry(items_list, &mut || watchdog.feed());
+                        }
                     }
                     IdleEvent::RestoreEepromItems => restore_eeprom_items = true,
                     IdleEvent::RestoreToSandardProfile => {
-                        let _ = self.eeprom.restore_standard();
+                        if let Some(eeprom) = self.eeprom.as_mut() {
+                            let _ = eeprom.restore_standard();
+                        }
                     }
                     IdleEvent::FeedTheDog => self.watchdog.feed(),
                     IdleEvent::SetGain(gain) => {
@@ -153,8 +165,8 @@ impl IdleLoop {
                     }
                     IdleEvent::FlashCheckCrc(size, expected_crc) => {
                         trace!("FlashCheckCrc");
-                        let crc = upper_flash_crc(size);
-                        let event = Event::DeviceItem(DeviceEvent::FlashCrcOk(crc == expected_crc));
+                        let crc_ok = upper_flash_crc(size) == Some(expected_crc);
+                        let event = Event::DeviceItem(DeviceEvent::FlashCrcOk(crc_ok));
                         let _ = self.q_events.enqueue(event);
                     }
                  }

@@ -384,10 +384,10 @@ impl Frontend {
                     match event {
                         IdleEvent::Output1(_) | IdleEvent::Output2(_) => ui_events.push(event),
                         IdleEvent::SetEepromItem(item) => {
-                            eeprom.write_item(item).unwrap();
+                            let _ = eeprom.write_item(item);
                         }
                         IdleEvent::ClearEepromItems(items_list) => {
-                            eeprom.delete_items_list(items_list).unwrap();
+                            let _ = eeprom.delete_items_list(items_list);
                         }
                         IdleEvent::RestoreEepromItems => {
                             for item in eeprom.iter_over(EepromTopic::ConfigValues) {

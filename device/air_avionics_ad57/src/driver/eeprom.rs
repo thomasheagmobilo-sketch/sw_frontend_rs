@@ -16,7 +16,13 @@ impl Storage {
     pub fn new(i2c: I2c<I2C1>) -> Result<Eeprom<Storage>, CoreError> {
         let addr = SlaveAddr::default();
         let eeprom24 = Eeprom24x::new_24x64(i2c, addr);
-        let storage = Storage { eeprom: eeprom24 };
+        let mut storage = Storage { eeprom: eeprom24 };
+        // Bis zu dreimal versuchen; ein bleibender Fehler wird von Eeprom::new gemeldet
+        for _ in 0..corelib::EEPROM_TRIES {
+            if storage.check_magic().is_ok() {
+                break;
+            }
+        }
         Eeprom::new(storage, profile_always_0)
     }
 }

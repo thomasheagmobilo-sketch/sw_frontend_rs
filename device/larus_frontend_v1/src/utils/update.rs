@@ -76,6 +76,10 @@ fn update_available_private(fs: &mut FileSys) -> Option<()> {
         let mut unlocked_flash = flash.unlocked();
 
         let image_size = image_file.length();
+        // Ein zu großes Bild würde den Flash löschen, ohne dass es hineinpasst
+        if image_size > corelib::MAX_FW_IMAGE_SIZE {
+            return None;
+        }
 
         // erase the flash region
         NorFlash::erase(&mut unlocked_flash, 0, image_size).ok()?;
@@ -109,6 +113,10 @@ pub fn install_and_restart() {
 }
 
 pub fn flash_erase(image_size: u32) -> Option<()> {
+    // Zu große Bilder vor dem Löschen ablehnen
+    if image_size > corelib::MAX_FW_IMAGE_SIZE {
+        return None;
+    }
     // SAFETY: FLASH wird sonst nirgends im Crate benutzt (grep); die Aufrufer
     // copy_update_from_sdcard/flash_erase/flash_write laufen in `init` bzw. im Idle-Task
     // (idle_loop.rs), nicht nebenläufig zueinander (nicht gegen alle Tasks geprüft).
@@ -140,12 +148,16 @@ fn meta_data() -> &'static MetaDataV1 {
     unsafe { &*core::ptr::with_exposed_provenance::<MetaDataV1>(STORAGE) }
 }
 
-pub fn upper_flash_crc(size: u32) -> u32 {
+pub fn upper_flash_crc(size: u32) -> Option<u32> {
+    // Größen über dem Speicherbereich ablehnen (kein Slice-Panic)
+    if size > corelib::MAX_FW_IMAGE_SIZE {
+        return None;
+    }
     let u32_len = (size.next_multiple_of(4)) / 4;
     // SAFETY: Bereich STORAGE..STORAGE+512 KiB liegt innerhalb des Flash laut memory.x, 4-Byte-
     // ausgerichtet, nur lesend, jedes Bitmuster ist gültiges u32.
     let upper_flash_u32 = unsafe { &*core::ptr::with_exposed_provenance::<[u32; 0x2_0000]>(STORAGE) };
-    stm32_crc(&upper_flash_u32[..u32_len as usize])
+    Some(stm32_crc(upper_flash_u32.get(..u32_len as usize)?))
 }
 
 pub fn upper_flash_has_fw_image(sw_version: SwVersion, hw_version: HwVersion) -> Option<SwVersion> {

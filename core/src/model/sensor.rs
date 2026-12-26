@@ -53,6 +53,8 @@ pub struct Sensor {
     pub gps_track: Angle,
     pub gps_heading: Angle,
     pub gps_ground_speed: Speed,
+    /// Fahrt über Grund wurde seit dem letzten Rücksetzen empfangen
+    pub gps_speed_valid: bool,
     pub gps_sats: u8,
     pub gps_state: GpsState,
     pub dgps_acc_len: Length,
@@ -94,6 +96,7 @@ impl Default for Sensor {
             gps_track: 0.0_f32.deg(),
             gps_heading: 0.0_f32.deg(),
             gps_ground_speed: 0.0.m_s(),
+            gps_speed_valid: false,
             gps_sats: 0,
             gps_state: GpsState::NoGps,
             dgps_acc_len: 0.0.m(),

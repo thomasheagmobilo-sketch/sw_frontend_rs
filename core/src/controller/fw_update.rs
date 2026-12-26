@@ -6,6 +6,10 @@ use crate::{
 
 use can_update::{Payload, ReceivingAction, ReceivingDevice, ReceivingState};
 
+/// Größte zulässige Firmware (512 KiB): so groß ist der Programmbereich der Geräte und der
+/// Zwischenspeicher für das neue Bild. Größere Bilder werden vor dem Löschen abgelehnt.
+pub const MAX_FW_IMAGE_SIZE: u32 = 0x8_0000;
+
 pub struct FwUpdateController {
     pub rdevice: ReceivingDevice,
 }
@@ -66,11 +70,20 @@ impl CoreController {
                 ReceivingAction::EraseFlash { image_size } => {
                     cm.fw_update.image_size = image_size;
                     cm.fw_update.uploaded = 0;
-                    cm.fw_update.state = DeviceEvent::PrepareFwUpload;
                     cm.config.overlay1_display = Overlay1Display::FwUpload(OverlayMode::Fullscreen);
-                    let _ = self
-                        .queue_to_idle_task
-                        .enqueue(IdleEvent::FlashErase(image_size));
+                    if image_size > MAX_FW_IMAGE_SIZE {
+                        // Bild passt nicht: nichts löschen, Vorgang als fehlgeschlagen melden
+                        cm.fw_update.state = DeviceEvent::UploadFailed;
+                        let _ = self
+                            .fw_update_control
+                            .rdevice
+                            .flash_completed(false, cm.alive_ms());
+                    } else {
+                        cm.fw_update.state = DeviceEvent::PrepareFwUpload;
+                        let _ = self
+                            .queue_to_idle_task
+                            .enqueue(IdleEvent::FlashErase(image_size));
+                    }
                 }
                 ReceivingAction::WriteFlash { offset, length } => {
                     // unsafe is ok: can_rec_device ist statically alocated

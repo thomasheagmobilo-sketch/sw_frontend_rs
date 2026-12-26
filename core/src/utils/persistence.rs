@@ -39,6 +39,9 @@ pub enum EepromTopic {
 
 pub const MAX_USER_VALUES: u32 = 256;
 
+/// Anzahl der Versuche beim Schreiben/Löschen im EEPROM, bevor der Fehler verworfen wird
+pub const EEPROM_TRIES: u8 = 3;
+
 const MAX_PERSISTENCE_ITEMS: usize = 20;
 pub type QPersistenceItems = Queue<PersistenceItem, MAX_PERSISTENCE_ITEMS>;
 pub type PPersistenceItems = Producer<'static, PersistenceItem, MAX_PERSISTENCE_ITEMS>;
@@ -209,9 +212,10 @@ pub trait EepromTrait {
         let mut magic = [0_u8; 8];
         self.read_data(eeprom::ADR_IDENTIFICATION_BLOCK, &mut magic)?;
         if magic != eeprom::MAGIC {
-            // Write magic number
-            self.write_page(eeprom::ADR_IDENTIFICATION_BLOCK, &eeprom::MAGIC)?;
+            // Erst löschen, dann die Kennung schreiben: Bricht der Vorgang ab (Stromausfall),
+            // bleibt die Kennung ungültig und beim nächsten Start wird erneut gelöscht.
             self.clear_all_data()?;
+            self.write_page(eeprom::ADR_IDENTIFICATION_BLOCK, &eeprom::MAGIC)?;
         }
         Ok(())
     }
@@ -239,9 +243,9 @@ where
 /// The data are divided into four-byte blocks in the data store. They are addressed with Ids,
 /// where each Id addresses one such block. Each ID is assigned to a bit in the table of contents.
 ///
-/// When a block is written, the corresponding bit in the table of contents is written first and
-/// then the block. When reading it is the other way round. First it is checked whether the
-/// corresponding ID is stored. If this is not the case, an error message is issued, otherwise
+/// When a block is written, the block is written first and then the corresponding bit in the
+/// table of contents (a power failure in between leaves the entry "not stored"). When reading,
+/// it is first checked whether the corresponding ID is stored. If this is not the case, an error message is issued, otherwise
 /// the block is returned.
 ///
 /// Another function is the possibility to define topic areas and to assign them to Id areas.
@@ -292,11 +296,56 @@ where
                     .write_byte(eeprom::ADR_USER_PROFILE, self.user_profile)
             }
             _ => {
+                // Erst die Daten, dann das Inhaltsbit: Bei Stromausfall dazwischen gilt der
+                // Eintrag als nicht gespeichert, statt als gültig mit gelöschten Daten.
                 let address = self.item_address(item.id);
-                self.set_id(item.id)?;
-                self.eeprom.write_page(address, &item.data)
+                self.eeprom.write_page(address, &item.data)?;
+                self.set_id(item.id)
             }
         }
+    }
+
+    /// Wie `write_item`, aber bis zu `EEPROM_TRIES` Versuche. Vor jedem Versuch wird `keep_alive`
+    /// aufgerufen (Watchdog füttern). Bleibt der Fehler, wird er zurückgegeben und der Aufrufer
+    /// verwirft ihn, statt das Gerät anzuhalten.
+    pub fn write_item_retry(
+        &mut self,
+        item: PersistenceItem,
+        keep_alive: &mut dyn FnMut(),
+    ) -> Result<(), CoreError> {
+        let mut result = Ok(());
+        for _ in 0..EEPROM_TRIES {
+            keep_alive();
+            result = self.write_item(item);
+            if result.is_ok() {
+                break;
+            }
+        }
+        result
+    }
+
+    /// Wie `delete_items_list`, aber je Eintrag bis zu `EEPROM_TRIES` Versuche. Ein Eintrag, der
+    /// nicht gelöscht werden kann, stoppt die übrigen nicht. Rückgabe: der erste bleibende Fehler.
+    pub fn delete_items_list_retry(
+        &mut self,
+        items_list: &[PersistenceId],
+        keep_alive: &mut dyn FnMut(),
+    ) -> Result<(), CoreError> {
+        let mut first_error = Ok(());
+        for item_id in items_list {
+            let mut result = Ok(());
+            for _ in 0..EEPROM_TRIES {
+                keep_alive();
+                result = self.clear_id(*item_id);
+                if result.is_ok() {
+                    break;
+                }
+            }
+            if first_error.is_ok() {
+                first_error = result;
+            }
+        }
+        first_error
     }
 
     /// Read data from storage - do not check the DAT

@@ -27,26 +27,30 @@ second = 0xff
 third = 0xff
 build = 0xff
 
-try:
-    # Try to match tag and build number
-    match = re.match('v(?P<first>[0-9]*).(?P<second>[0-9]*).(?P<third>[0-9]*)-(?P<build>[0-9]*)-.*', version_string)
-    first = int(match.group('first'))
-    second = int(match.group('second'))
-    third = int(match.group('third'))
-    build = int(match.group('build'))
-
-except Exception as e:
-    # Try to match tag only from e newly created version.
-    try:
-        match = re.match('v(?P<first>[0-9]*).(?P<second>[0-9]*).(?P<third>[0-9]*).*', version_string)
-        first = int(match.group('first'))
-        second = int(match.group('second'))
-        third = int(match.group('third'))
-        build = 0
-
-    except Exception as e:
-        print("Something went wrong getting the TAG version information!: ", e)
-        sys.exit(1)
+# Formate von 'git describe':
+#   vA.B.C-N-gHASH  Tag mit drei Stellen plus N Commits: build = N
+#   vA.B.C          Tag mit drei Stellen: build = 0
+#   vA.B.C.D        Tag mit vier Stellen: build = D
+#   vA.B.C.D-N-gH   Tag mit vier Stellen plus N Commits: nur mit -i (Entwicklungsstand), build = D + N
+match = re.match(r'v(?P<first>[0-9]+)\.(?P<second>[0-9]+)\.(?P<third>[0-9]+)(?:\.(?P<fourth>[0-9]+))?(?:-(?P<count>[0-9]+)-g[0-9a-f]+)?', version_string)
+if match is None:
+    print("Something went wrong getting the TAG version information!: ", version_string)
+    sys.exit(1)
+first = int(match.group('first'))
+second = int(match.group('second'))
+third = int(match.group('third'))
+if match.group('fourth') is None:
+    build = int(match.group('count') or 0)
+elif match.group('count') is None:
+    build = int(match.group('fourth'))
+elif len(sys.argv) > 1 and sys.argv[1] == '-i':
+    build = int(match.group('fourth')) + int(match.group('count'))
+else:
+    print(f"Tag v{first}.{second}.{third}.{match.group('fourth')} plus {match.group('count')} Commits ergibt keine eindeutige Version, neuen Tag setzen oder -i verwenden!")
+    sys.exit(1)
+if build > 255:
+    print(f"Build-Nummer {build} passt nicht in ein Byte (höchstens 255)!")
+    sys.exit(1)
 
 print("get version...")
 with open("typst/version.typ", "w") as f:

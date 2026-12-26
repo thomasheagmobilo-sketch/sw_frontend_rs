@@ -134,7 +134,8 @@ pub fn hw_init(
     let scl = gpiob.pb6.internal_pull_up(true);
     let sda = gpiob.pb7.internal_pull_up(true);
     let i2c = device.I2C1.i2c((scl, sda), 400.kHz(), &clocks);
-    let eeprom = Storage::new(i2c).unwrap();
+    // Fehlt der EEPROM, läuft das Gerät mit Standardwerten weiter
+    let eeprom = Storage::new(i2c).ok();
 
     // Setup ----------> CoreModel
     let mut core_model = CoreModel::new(&DEVICE_CONST, uuid());

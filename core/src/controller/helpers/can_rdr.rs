@@ -316,6 +316,7 @@ impl CoreController {
                         cm.sensor.gps_track = (value as f32 * 0.001).rad();
                         if let Some(value) = rdr.pop_u16() {
                             cm.sensor.gps_ground_speed = (value as f32).km_h();
+                            cm.sensor.gps_speed_valid = true;
                             if cm.sensor.gps_ground_speed < 1.0.km_h() {
                                 cm.sensor.gps_track = 0.0_f32.rad();
                             }
@@ -553,6 +554,7 @@ impl CoreController {
                 }
                 if let Some(speed) = rdr.pop_f32() {
                     cm.sensor.gps_ground_speed = speed.m_s();
+                    cm.sensor.gps_speed_valid = true;
                 }
             }
             gps::NO_SAT_FIX_TYPE => {

@@ -9,7 +9,7 @@ use crate::{
 use corelib::{CIdleEvents, DeviceEvent, Eeprom, Event, IdleEvent, PPersistenceItems};
 
 pub struct IdleLoop {
-    eeprom: Eeprom<Storage>,
+    eeprom: Option<Eeprom<Storage>>,
     queue_to_idle_task: CIdleEvents,
     queue_from_idle_task: PPersistenceItems,
     q_events: &'static QEvents,
@@ -18,7 +18,7 @@ pub struct IdleLoop {
 
 impl IdleLoop {
     pub fn new(
-        eeprom: Eeprom<Storage>,
+        eeprom: Option<Eeprom<Storage>>,
         queue_to_idle_task: CIdleEvents,
         queue_from_idle_task: PPersistenceItems,
         q_events: &'static QEvents,
@@ -51,12 +51,14 @@ impl IdleLoop {
 
             if restore_eeprom_items {
                 // load all PersistencItems from eeprom and push the to application
-                for item in self.eeprom.iter_over(corelib::EepromTopic::ConfigValues) {
-                    while !self.queue_from_idle_task.ready() {
-                        // wait for space in Queue
-                        rtic::export::wfi()
+                if let Some(eeprom) = self.eeprom.as_mut() {
+                    for item in eeprom.iter_over(corelib::EepromTopic::ConfigValues) {
+                        while !self.queue_from_idle_task.ready() {
+                            // wait for space in Queue
+                            rtic::export::wfi()
+                        }
+                        let _ = self.queue_from_idle_task.enqueue(item);
                     }
-                    let _ = self.queue_from_idle_task.enqueue(item);
                 }
                 restore_eeprom_items = false;
             }
@@ -66,14 +68,23 @@ impl IdleLoop {
                 match idle_event {
                     IdleEvent::SetEepromItem(item) => {
                         trace!("Stored id {:?}", item.id as u32);
-                        self.eeprom.write_item(item).unwrap();
+                        // bis zu dreimal versuchen, danach den Fehler verwerfen (kein Absturz)
+                        if let Some(eeprom) = self.eeprom.as_mut() {
+                            let watchdog = &mut self.watchdog;
+                            let _ = eeprom.write_item_retry(item, &mut || watchdog.feed());
+                        }
                     }
                     IdleEvent::ClearEepromItems(items_list) => {
-                        self.eeprom.delete_items_list(items_list).unwrap();
+                        if let Some(eeprom) = self.eeprom.as_mut() {
+                            let watchdog = &mut self.watchdog;
+                            let _ = eeprom.delete_items_list_retry(items_list, &mut || watchdog.feed());
+                        }
                     }
                     IdleEvent::RestoreEepromItems => restore_eeprom_items = true,
                     IdleEvent::RestoreToSandardProfile => {
-                        let _ = self.eeprom.restore_standard();
+                        if let Some(eeprom) = self.eeprom.as_mut() {
+                            let _ = eeprom.restore_standard();
+                        }
                     }
                     IdleEvent::FeedTheDog => self.watchdog.feed(),
                     IdleEvent::SetGain(_) => (), // vario sound on this device not suported
@@ -96,7 +107,17 @@ impl IdleLoop {
                         loop {} // Wait until watchdog reset the device
                     }
                     IdleEvent::Output1(_) | IdleEvent::Output2(_) => (),
-                    IdleEvent::FlashCheckCrc(_, _) | IdleEvent::FlashWrite(_,_ ) | IdleEvent::FlashErase(_) => {},
+                    // Dieses Gerät kann kein Flash-Update: Vorgänge sofort als fehlgeschlagen melden,
+                    // damit das Vollbild quittierbar bleibt
+                    IdleEvent::FlashCheckCrc(_, _) => {
+                        let _ = self.q_events.enqueue(Event::DeviceItem(DeviceEvent::FlashCrcOk(false)));
+                    }
+                    IdleEvent::FlashWrite(_, _) => {
+                        let _ = self.q_events.enqueue(Event::DeviceItem(DeviceEvent::FlashWriteFinish(false)));
+                    }
+                    IdleEvent::FlashErase(_) => {
+                        let _ = self.q_events.enqueue(Event::DeviceItem(DeviceEvent::FlashEraseFinish(false)));
+                    }
                 }
             }
 

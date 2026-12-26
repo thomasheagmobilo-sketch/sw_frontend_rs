@@ -20,6 +20,7 @@ mod menu;
 pub use menu::{close_menu_display, MenuControl};
 
 mod fw_update;
+pub use fw_update::MAX_FW_IMAGE_SIZE;
 use fw_update::FwUpdateController;
 
 mod sound;
@@ -99,6 +100,10 @@ pub struct CoreController {
     pub remote_val: Option<(CanConfigId, RemoteConfig)>,
     /// Config id of the last get request to the sensorbox; only its answer is accepted
     pub remote_get_id: Option<CanConfigId>,
+    /// Vereinsmodus: neuer Tag erkannt, Rücksetzen steht noch aus
+    club_reset_pending: bool,
+    /// Vereinsmodus: in diesem Einschaltvorgang wurde bereits zurückgesetzt
+    club_reset_done: bool,
     queue_to_idle_task: PIdleEvents,
     queue_from_idle_task: CPersistenceItems,
     p_tx_frames: PTxFrames<MAX_TX_FRAMES>,
@@ -151,6 +156,8 @@ impl CoreController {
             pers_vals: FnvIndexMap::new(),
             remote_val: None,
             remote_get_id: None,
+            club_reset_pending: false,
+            club_reset_done: false,
             queue_to_idle_task,
             queue_from_idle_task,
             p_tx_frames,

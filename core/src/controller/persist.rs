@@ -178,6 +178,11 @@ const DELETE_CONFIG_LIST: &[PersistenceId] = &[
     PersistenceId::SoundSpreading,
     PersistenceId::SoundStfMode,
     PersistenceId::VarioNettoMode,
+    PersistenceId::VarioUpperLimit,
+    PersistenceId::VarioLowerLimit,
+    PersistenceId::UnitHorizontalSpeed,
+    PersistenceId::UnitVerticalSpeed,
+    PersistenceId::UnitHeight,
 ];
 
 /// The following data is deleted when a new glider is selected
@@ -205,13 +210,38 @@ pub fn profile_always_0(id: PersistenceId) -> bool {
     is_unique
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Echo {
     None,
     Nmea,
     Can,
     NmeaAndCan,
     NmeaAndCanNoEeprom,
+}
+
+/// Begrenzt Werte auf die Bereiche der Editoren. Gelöschte Zellen (0xFF) oder falsche CAN-Werte
+/// dürfen keine unsinnigen Einstellungen ergeben (z. B. Zeitkonstante 0 oder negative Lautstärke).
+fn limited(item: PersistenceItem) -> PersistenceItem {
+    match item.id {
+        PersistenceId::Volume | PersistenceId::AlarmVolume => {
+            PersistenceItem::from_i8(item.id, item.to_i8().clamp(0, 50))
+        }
+        PersistenceId::TcCircleHysteresis => {
+            PersistenceItem::from_i8(item.id, item.to_i8().clamp(3, 30))
+        }
+        PersistenceId::TcClimbRate => limited_f32(item, 15.0, 120.0),
+        PersistenceId::TcSpeedToFly => limited_f32(item, 1.0, 60.0),
+        _ => item,
+    }
+}
+
+/// Klemmt einen f32-Wert; ungültige Werte (NaN, inf) bleiben unverändert, damit `to_f32` sie
+/// weiterhin ablehnt.
+fn limited_f32(item: PersistenceItem, min: f32, max: f32) -> PersistenceItem {
+    match item.to_f32() {
+        Ok(v) => PersistenceItem::from_f32(item.id, v.clamp(min, max)),
+        Err(_) => item,
+    }
 }
 
 /// Store item content into data model
@@ -222,6 +252,7 @@ pub fn restore_item(
     cm: &mut CoreModel,
     item: PersistenceItem,
 ) -> Result<(), CoreError> {
+    let item = limited(item);
     match item.id {
         PersistenceId::Volume => cm.config.volume = item.to_i8(),
         PersistenceId::McCready => cm.config.mc_cready = Speed::from_m_s(item.to_f32()?),
@@ -372,6 +403,17 @@ pub fn restore_item(
     Ok(())
 }
 
+/// Begrenzt den Wasserballast auf 0..max_ballast des gewählten Musters
+fn limit_water_ballast(cm: &CoreModel, item: PersistenceItem) -> PersistenceItem {
+    match item.to_f32() {
+        Ok(v) => {
+            let max = cm.glider_data.basic_glider_data.max_ballast.max(0.0);
+            PersistenceItem::from_f32(item.id, v.clamp(0.0, max))
+        }
+        Err(_) => item,
+    }
+}
+
 pub fn persist_set(
     cc: &mut CoreController,
     cm: &mut CoreModel,
@@ -379,13 +421,31 @@ pub fn persist_set(
     id: PersistenceId,
     echo: Echo,
 ) {
-    let item = PersistenceItem::from_variant(id, variant);
+    let item = limited(PersistenceItem::from_variant(id, variant));
+    // Wasserballast nie über dem Höchstwert des gewählten Musters
+    let item = if id == PersistenceId::WaterBallast {
+        limit_water_ballast(cm, item)
+    } else {
+        item
+    };
     // silently ignore values like NAN, is_subnormal etc
     let _ = restore_item(cc, cm, item);
 
     if id == PersistenceId::Glider {
-        // When we choose a new glider polar, these settings are no longer usefull
-        cc.send_idle_event(IdleEvent::ClearEepromItems(SPECIFIC_POLAR_SETTINGS));
+        // When we choose a new glider polar, the buffered own polar settings of the old glider
+        // are discarded. The stored ones are deleted in store_persistence_ids() just before the
+        // new glider is written.
+        for polar_id in SPECIFIC_POLAR_SETTINGS {
+            cc.pers_vals.remove(polar_id);
+        }
+    }
+
+    // Neues Muster oder neuer Höchstwert: Wasserballast darf nicht darüber bleiben
+    if (id == PersistenceId::Glider || id == PersistenceId::MaxBallast)
+        && cm.glider_data.water_ballast.to_kg() > cm.glider_data.basic_glider_data.max_ballast
+    {
+        let ballast = cm.glider_data.water_ballast;
+        persist_set(cc, cm, Variant::Mass(ballast), PersistenceId::WaterBallast, echo);
     }
 
     // prepare data for NMEA interface
@@ -482,6 +542,10 @@ pub fn restore_stanard_proflile(cm: &mut CoreModel, cc: &mut CoreController) {
     cm.reset();
 }
 
+/// Im Vereinsmodus wird bei neuem Tag auf das Standardprofil zurückgesetzt, aber nur
+/// am Boden (Fahrt bekannt und unter dieser Grenze) und höchstens einmal je Einschaltvorgang.
+const CLUB_RESET_MAX_SPEED_KMH: f32 = 40.0;
+
 pub fn set_date_time(cm: &mut CoreModel, cc: &mut CoreController, date_time: DateTime) {
     if cm.control.alive_ticks < 10 || cm.sensor.gps_state == GpsState::NoGps {
         return;
@@ -491,17 +555,33 @@ pub fn set_date_time(cm: &mut CoreModel, cc: &mut CoreController, date_time: Dat
     cm.sensor.gps_date_time = date_time;
 
     if new_date != old_date {
+        if cm.config.club_mode {
+            // Das Datum wird erst beim Zurücksetzen gespeichert. Würde es schon im Flug
+            // gespeichert, fiele das Zurücksetzen am nächsten Flugtag aus.
+            cc.club_reset_pending = true;
+        } else {
+            let data = new_date.as_array_4u8();
+            let item = PersistenceItem::from_array_4u8(PersistenceId::Date, data);
+            cc.send_idle_event(IdleEvent::SetEepromItem(item));
+        }
+    }
+
+    if cc.club_reset_pending
+        && cm.config.club_mode
+        && !cc.club_reset_done
+        && cm.sensor.gps_speed_valid
+        && cm.sensor.gps_ground_speed < CLUB_RESET_MAX_SPEED_KMH.km_h()
+    {
+        cc.club_reset_pending = false;
+        cc.club_reset_done = true;
         let data = new_date.as_array_4u8();
         let item = PersistenceItem::from_array_4u8(PersistenceId::Date, data);
         cc.send_idle_event(IdleEvent::SetEepromItem(item));
-
-        if cm.config.club_mode {
-            let item = PersistenceItem::from_u8(PersistenceId::UserProfile, 1);
-            cc.send_idle_event(IdleEvent::SetEepromItem(item));
-            cc.send_idle_event(IdleEvent::RestoreToSandardProfile);
-            cc.send_idle_event(IdleEvent::RestoreEepromItems);
-            cm.reset();
-        }
+        let item = PersistenceItem::from_u8(PersistenceId::UserProfile, 1);
+        cc.send_idle_event(IdleEvent::SetEepromItem(item));
+        cc.send_idle_event(IdleEvent::RestoreToSandardProfile);
+        cc.send_idle_event(IdleEvent::RestoreEepromItems);
+        cm.reset();
     }
 }
 
@@ -515,6 +595,13 @@ pub fn store_persistence_ids(cm: &mut CoreModel, cc: &mut CoreController) {
         let _ = items.push(*item);
     }
     cc.pers_vals.clear();
+    // Neues Muster: erst die eigenen Polarwerte des alten löschen, dann sofort das Muster
+    // schreiben (verhindert neues Muster mit alten Eigenwerten), danach die übrigen Werte.
+    if let Some(pos) = items.iter().position(|i| i.id == PersistenceId::Glider) {
+        let glider = items.swap_remove(pos);
+        cc.send_idle_event(IdleEvent::ClearEepromItems(SPECIFIC_POLAR_SETTINGS));
+        cc.send_idle_event(IdleEvent::SetEepromItem(glider));
+    }
     while let Some(item) = items.pop() {
         // Store data in EEPROM
         cc.send_idle_event(IdleEvent::SetEepromItem(item));

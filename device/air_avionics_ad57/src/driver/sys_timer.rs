@@ -117,8 +117,9 @@ impl MonoTimer {
 
     /// Enable overflow and ccr1 interrupt
     pub fn listen(&mut self) {
-        self.tim.dier.write(|w| w.uie().set_bit()); // listen(timer::Event::TimeOut)
-        self.tim.dier.write(|w| w.cc1ie().set_bit()); // listen(timer::Event::CaptureCompare1)
+        // Ein Schreibzugriff je Bit würde das jeweils andere Bit löschen: beide in einem Zugriff
+        // setzen, übrige Bits bleiben erhalten (listen TimeOut + CaptureCompare1)
+        self.tim.dier.modify(|_, w| w.uie().set_bit().cc1ie().set_bit());
     }
 
     /// Set timer counter for test purposes
