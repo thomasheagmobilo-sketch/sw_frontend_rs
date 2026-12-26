@@ -29,11 +29,6 @@ pub fn timestamp_us() -> u32 {
     unsafe { core::ptr::read_volatile(TIM2_CNT) }
 }
 
-/// Get timestamp in ms resolution
-pub fn timestamp_ms() -> u16 {
-    (timestamp_us() / 1000) as u16
-}
-
 defmt::timestamp!("{=u32:us}", timestamp_us());
 
 /// Busy wait based on timer, so (interrupt-) delays in between will ignored

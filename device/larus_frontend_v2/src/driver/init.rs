@@ -253,7 +253,7 @@ pub fn hw_init(
     );
 
     // set time of controller to current time
-    dev_controller.set_ms(timestamp_ms());
+    dev_controller.start_clock();
 
     info!("Larus init finished");
 

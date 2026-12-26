@@ -238,7 +238,7 @@ pub fn hw_init(
     backlight.set_high(); // Is fixed at the moment, perhaps PWM in the future
 
     // set time in core_controller, so that timing is done properly
-    dev_controller.set_ms(timestamp_ms());
+    dev_controller.start_clock();
     (
         can_dispatch,
         can_rx,

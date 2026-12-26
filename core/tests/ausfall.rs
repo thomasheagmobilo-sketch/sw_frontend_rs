@@ -272,3 +272,55 @@ fn unbrauchbarer_wind_wird_nicht_angezeigt() {
         );
     }
 }
+
+/// Der µs-Zähler der Geräte läuft alle 71,6 Minuten über. Die Uhr des Controllers darf dabei nicht
+/// springen: Sonst holt er rund 30 s auf einmal nach und verwirft mitten im Flug alle Messwerte.
+#[test]
+fn zaehlerueberlauf_laesst_die_uhr_weiterlaufen() {
+    for schritt in [1, 7, 333, 999, 1000, 1001, 1009, 2500, 65_536] {
+        let start = u32::MAX - 5_000_000;
+        let mut uhr = MsClock::new(start);
+        let ms0 = uhr.ms();
+        let mut us = 0u64;
+        while us < 10_000_000 {
+            us += schritt;
+            let ms = uhr.update((u64::from(start) + us) as u32);
+            assert_eq!(
+                ms.wrapping_sub(ms0),
+                (us / 1000) as u16,
+                "Schritt {schritt}, {us} us"
+            );
+        }
+    }
+    // längste Pause ohne Aufruf rechnet ohne Überlauf
+    let mut uhr = MsClock::new(0);
+    uhr.update(999);
+    assert_eq!(uhr.update(998), (u64::from(u32::MAX) / 1000 + 1) as u16);
+}
+
+#[test]
+fn zaehlerueberlauf_verwirft_keine_messwerte() {
+    let mut r = R::new();
+    let mut us = u32::MAX - 5_000_000;
+    let mut uhr = MsClock::new(us);
+    r.cc.set_ms(uhr.ms());
+    for n in 0..10_000 {
+        us = us.wrapping_add(1000);
+        if n % 100 == 0 {
+            for f in alles(1.0) {
+                r.cc.read_can_frame(&mut r.cm, &f);
+            }
+        }
+        r.cc.tick_1ms(uhr.update(us), &mut r.cm);
+        while r.idle.dequeue().is_some() {}
+        while r.tx.dequeue().is_some() {}
+        if n > 200 {
+            assert!(
+                !r.cm.sensor.wind_seen.is_lost(),
+                "Wind verworfen nach {n} ms"
+            );
+            assert!(r.cm.control.vario_valid, "Vario verworfen nach {n} ms");
+        }
+    }
+    assert!(r.cm.control.alive_ticks <= 101, "Uhr ist gesprungen");
+}

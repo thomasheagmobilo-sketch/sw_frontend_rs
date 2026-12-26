@@ -1,6 +1,6 @@
-use crate::{driver::QEvents, timestamp_ms, CoreController};
+use crate::{driver::QEvents, timestamp_us, CoreController};
 use corelib::{
-    CPersistenceItems, CRxFrames, CoreModel, PIdleEvents, PTxFrames, basic_config::{MAX_RX_FRAMES, MAX_TX_FRAMES}
+    CPersistenceItems, CRxFrames, CoreModel, MsClock, PIdleEvents, PTxFrames, basic_config::{MAX_RX_FRAMES, MAX_TX_FRAMES}
 };
 
 #[cfg(feature = "test-panic")]
@@ -10,6 +10,7 @@ use defmt::trace;
 
 pub struct DevController {
     core_controller: CoreController,
+    ms_clock: MsClock,
     q_events: &'static QEvents,            // key event queue
     c_rx_frames: CRxFrames<MAX_RX_FRAMES>, // can bus rx queue
 }
@@ -31,6 +32,7 @@ impl DevController {
         );
         DevController {
             core_controller,
+            ms_clock: MsClock::new(timestamp_us()),
             q_events,
             c_rx_frames,
         }
@@ -40,8 +42,10 @@ impl DevController {
         &mut self.core_controller
     }
 
-    pub fn set_ms(&mut self, time_ms: u16) {
-        self.core_controller.set_ms(time_ms);
+    /// Set the time of the controller to the current time
+    pub fn start_clock(&mut self) {
+        self.ms_clock = MsClock::new(timestamp_us());
+        self.core_controller.set_ms(self.ms_clock.ms());
     }
 
     pub fn tick_1ms(&mut self, core_model: &mut CoreModel) -> bool {
@@ -52,7 +56,8 @@ impl DevController {
             self.core_controller.read_can_frame(core_model, &frame);
         }
 
-        let recalc = self.core_controller.tick_1ms(timestamp_ms(), core_model);
+        let time_ms = self.ms_clock.update(timestamp_us());
+        let recalc = self.core_controller.tick_1ms(time_ms, core_model);
 
         #[cfg(feature = "test-panic")]
         {
