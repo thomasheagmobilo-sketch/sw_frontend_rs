@@ -9,7 +9,7 @@ use crate::{
     into_range_0_360, into_range_180_180,
     model::{editable::Content, GpsState, VarioModeControl, VisibleIcon},
     persist::set_vario_mode,
-    AirSpeed, Angle, CanFrame, CoreController, CoreModel, Date, DateTime, F64ToCoord,
+    AirSpeed, Angle, CanFrame, CoreController, CoreModel, Date, DateTime, Density, F64ToCoord,
     FloatToAcceleration, FloatToAngularVelocity, FloatToDensity, FloatToLength, FloatToMass,
     FloatToPressure, FloatToSpeed, Frame, GenericFrame, GenericId, Latitude, Longitude,
     PersistenceId, SpecificFrame, SwVersion, Variant, VarioMode, DEGREE_PER_RAD,
@@ -18,6 +18,11 @@ use embedded_graphics::prelude::AngleUnit;
 
 use super::CanConfigId;
 use crate::flight_physics::best_climb::ThermalMsg;
+
+/// Air density in kg/m^3 that the polar can work with (sea level 1.225)
+fn density_is_plausible(density: Density) -> bool {
+    (0.2..=1.6).contains(&density.to_kg_m3())
+}
 
 impl CoreController {
     pub fn read_can_frame(&mut self, cm: &mut CoreModel, frame: &Frame) {
@@ -108,6 +113,10 @@ impl CoreController {
             }
             CanConfigId::WaterBallast => {
                 if let Some(val) = frame.read_opt_f32(4) {
+                    // Only 0..max_ballast, otherwise keep the current value
+                    if !(0.0..=cm.glider_data.basic_glider_data.max_ballast).contains(&val) {
+                        return;
+                    }
                     let val = val.kg();
                     persist::persist_set(
                         self,
@@ -185,6 +194,10 @@ impl CoreController {
             }
             CanConfigId::WaterBallastFraction => {
                 if let Some(fraction) = frame.read_opt_f32(4) {
+                    // Same range as the NMEA path
+                    if !(0.0..=1.0).contains(&fraction) {
+                        return;
+                    }
                     cm.glider_data.set_ballast_fraction(fraction);
                     persist::persist_set(
                         self,
@@ -259,7 +272,10 @@ impl CoreController {
                         cm.sensor.pressure = (value as f32).pa();
                     }
                     if let Some(value) = rdr.pop_u32() {
-                        cm.sensor.density = (value as f32).g_m3();
+                        let density = (value as f32).g_m3();
+                        if density_is_plausible(density) {
+                            cm.sensor.density = density;
+                        }
                     }
                     cm.sensor
                         .pressure_altitude
@@ -433,7 +449,10 @@ impl CoreController {
                         .set_static_pressure(cm.sensor.pressure);
                 }
                 if let Some(density) = rdr.pop_f32() {
-                    cm.sensor.density = density.kg_m3();
+                    let density = density.kg_m3();
+                    if density_is_plausible(density) {
+                        cm.sensor.density = density;
+                    }
                 }
             }
             sensor::G_FORCE_VERTICAL_GF => {
