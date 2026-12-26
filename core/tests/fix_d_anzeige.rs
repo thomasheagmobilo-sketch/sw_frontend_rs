@@ -349,3 +349,41 @@ fn f32_winkelzeilen_zeigen_kein_minus_null() {
     assert!(info_px(&mut b, LineView::DriftAngle, LineView::SlipAngle) == ref_px, "Drift/Schieben zeigt -0");
     assert!(info_px(&mut b, LineView::PitchAngle, LineView::SlipAngle) == ref_pitch, "Nick zeigt -0");
 }
+
+/// Ohne gültigen Kurs zeigen Windpfeile (Geradeausflug) und Zentrierhilfen nichts an, statt in eine
+/// falsche Richtung zu zeigen. Im Kreisflug sind die Windpfeile nach Norden ausgerichtet und bleiben.
+#[test]
+fn f30_ohne_kurs_keine_pfeile_und_keine_zentrierhilfe() {
+    use CenterView::*;
+    let bild = |mode: FlyMode, view: CenterView, yaw: f32| {
+        let mut cm = circling_model_of(&dev_v2::DEVICE_CONST);
+        cm.config.base_display = BaseDisplay::Vario;
+        cm.control.fly_mode = mode;
+        cm.config.center_circling = view;
+        cm.config.center_straight = view;
+        cm.sensor.airspeed = AirSpeed::from_tas_at_nn(100.0.km_h());
+        cm.sensor.wind_vector = WindVector::new(60.0.km_h(), 200.0_f32.deg());
+        cm.sensor.average_wind = WindVector::new(20.0.km_h(), 250.0_f32.deg());
+        cm.sensor.euler_yaw = yaw.deg();
+        draw_on::<480, 480>(&mut cm).px
+    };
+    for (mode, view) in [
+        (FlyMode::StraightFlight, SingleArrowStraight),
+        (FlyMode::StraightFlight, DoubleArrowStraight),
+        (FlyMode::Circling, ThermalAssistant1),
+        (FlyMode::Circling, ThermalAssistant2),
+    ] {
+        let ohne = bild(mode, view, f32::NAN);
+        assert!(bild(mode, view, 10.0) != ohne, "Kontrolle {}: mit Kurs wird gezeichnet", view.name());
+        // Flugzeugsymbol darf bleiben, deshalb Vergleich mit zwei verschiedenen ungültigen Werten
+        // und mit der leeren Mitte
+        assert!(ohne == bild(mode, view, 1e30), "{}: hängt vom ungültigen Kurs ab", view.name());
+        if mode == FlyMode::Circling {
+            assert!(ohne == bild(mode, None, 10.0), "{}: Mitte nicht leer", view.name());
+        }
+    }
+    assert!(
+        bild(FlyMode::Circling, SingleArrowCircling, f32::NAN) == bild(FlyMode::Circling, SingleArrowCircling, 10.0),
+        "Nordausgerichteter Windpfeil im Kreisflug hängt nicht vom Kurs ab"
+    );
+}

@@ -159,6 +159,11 @@ impl MonoTimer {
     }
 }
 
+// Statusbits werden durch Schreiben von 0 gelöscht, 1 lässt sie stehen. Lesen-Ändern-Schreiben
+// würde ein Bit löschen, das die Hardware genau dazwischen gesetzt hat.
+const SR_UIF: u32 = 1 << 0;
+const SR_CC1IF: u32 = 1 << 1;
+
 /// Use Compare channel 1 for Monotonic
 impl rtic_monotonic::Monotonic for MonoTimer {
     // Since we are counting overflows we can't let RTIC disable the interrupt.
@@ -168,11 +173,14 @@ impl rtic_monotonic::Monotonic for MonoTimer {
     type Duration = DevDuration;
 
     fn now(&mut self) -> Self::Instant {
-        let cnt = self.tim.cnt.read().bits();
+        let mut cnt = self.tim.cnt.read().bits();
 
         // If the overflow bit is set, we add this to the timer value. It means the `on_interrupt`
         // has not yet happened, and we need to compensate here.
         let ovf = if self.tim.sr.read().uif().bit_is_set() {
+            // Der Überlauf kann zwischen beiden Lesezugriffen liegen: Zähler neu lesen, sonst
+            // springt die Zeit um 71 Minuten vor.
+            cnt = self.tim.cnt.read().bits();
             OVF_VALUE
         } else {
             0
@@ -202,7 +210,7 @@ impl rtic_monotonic::Monotonic for MonoTimer {
     }
 
     fn clear_compare_flag(&mut self) {
-        self.tim.sr.modify(|_, w| w.cc1if().clear_bit());
+        self.tim.sr.write(|w| unsafe { w.bits(!SR_CC1IF) });
         let _ = self.tim.sr.read();
         let _ = self.tim.sr.read(); // Delay 2 peripheral clocks
     }
@@ -210,7 +218,7 @@ impl rtic_monotonic::Monotonic for MonoTimer {
     fn on_interrupt(&mut self) {
         // If there was an overflow, increment the overflow counter.
         if self.tim.sr.read().uif().bit_is_set() {
-            self.tim.sr.modify(|_, w| w.uif().clear_bit());
+            self.tim.sr.write(|w| unsafe { w.bits(!SR_UIF) });
             let _ = self.tim.sr.read();
             let _ = self.tim.sr.read(); // Delay 2 peripheral clocks
             self.overflow += OVF_VALUE;

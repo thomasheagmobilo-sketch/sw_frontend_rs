@@ -153,6 +153,9 @@ fn draw_thermal_assitant1<D>(
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
+    if !cm.sensor.heading_available() {
+        return Ok(()); // ohne Kurs ist die Lage der Sektoren unbekannt
+    }
     let sizes = &cm.device_const.sizes;
     let mut pcoord = PolarCoordinate {
         alpha: 0.0,
@@ -189,6 +192,9 @@ fn draw_thermal_assitant2<D>(
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
+    if !cm.sensor.heading_available() {
+        return Ok(()); // ohne Kurs ist die Lage der Sektoren unbekannt
+    }
     let sizes = &cm.device_const.sizes;
     let mut pcoord = PolarCoordinate {
         alpha: 0.0,
@@ -262,10 +268,12 @@ fn thermal_assistant_glider_pos(cm: &CoreModel, glider_img: &Image) -> Point {
     }
 }
 
+/// Zeichnet Nord- bzw. Flugzeugsymbol und liefert die Windwinkel. `None`: Der Kurs fehlt, eine
+/// Windrichtung relativ zum Flugzeug ist dann nicht bekannt.
 fn draw_and_calc_wind_basics<D>(
     display: &mut D,
     cm: &CoreModel,
-) -> Result<(Angle, Angle), CoreError>
+) -> Result<Option<(Angle, Angle)>, CoreError>
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
@@ -293,6 +301,9 @@ where
                     Some(cm.palette().vario.scale),
                 )?;
             }
+            if !cm.sensor.heading_available() {
+                return Ok(None);
+            }
             (
                 // return relativ wind vector
                 cm.sensor.wind_vector.angle() - cm.sensor.euler_yaw,
@@ -305,7 +316,7 @@ where
         angle = 180.0.deg(); // The sensor box should actually do this
         av_angle = 180.0.deg();
     }
-    Ok((angle, av_angle))
+    Ok(Some((angle, av_angle)))
 }
 
 fn calc_len(wind_speed: f32, sizes: &VarioSizes) -> i32 {
@@ -329,7 +340,9 @@ where
 
     // draw wind arrow
     let wind_speed = cm.sensor.wind_vector.speed().to_km_h();
-    let (angle, av_angle) = draw_and_calc_wind_basics(display, cm)?;
+    let Some((angle, av_angle)) = draw_and_calc_wind_basics(display, cm)? else {
+        return Ok(());
+    };
 
     let len = calc_len(wind_speed, sizes);
     let avg_wind_spped = cm.sensor.average_wind.speed().to_km_h();
@@ -359,7 +372,9 @@ where
     let d_sizes = &cm.device_const.sizes.display;
 
     // draw wind arrow
-    let (angle, av_angle) = draw_and_calc_wind_basics(display, cm)?;
+    let Some((angle, av_angle)) = draw_and_calc_wind_basics(display, cm)? else {
+        return Ok(());
+    };
 
     let len = calc_len(cm.sensor.average_wind.speed().to_km_h(), sizes);
     let style = PrimitiveStyle::with_fill(cm.palette().vario.avg_wind_fill);

@@ -790,3 +790,41 @@ fn f41_ein_pin_modus_flanke_am_anderen_pin_startet_ton_nicht_neu() {
     r.io(Io4(High));
     assert!(!r.run(3000), "quittierter Ton beginnt durch Pinflanke neu");
 }
+
+// ---------------------------------------------------------------- Nacharbeiten
+
+fn plarv(r: &mut R) -> bool {
+    r.cc.nmea_cyclic_200ms();
+    let mut found = false;
+    while let Some(b) = r.cc.nmea_next(&mut r.cm) {
+        found |= b.starts_with(b"$PLARV");
+    }
+    found
+}
+
+/// Ohne gültiges Vario sendet NMEA kein PLARV (0 m/s sähe wie ein Messwert aus).
+#[test]
+fn f1_nmea_ohne_vario_kein_plarv() {
+    let mut r = R::new();
+    r.run_with(5, &|_| sensor_frames(2.0, 1.0));
+    assert!(plarv(&mut r), "Kontrolle: mit Vario wird PLARV gesendet");
+    r.run(5000);
+    assert!(!plarv(&mut r), "PLARV nach Sensorausfall");
+    r.run_with(1, &|_| sensor_frames(2.0, 1.0));
+    assert!(plarv(&mut r), "PLARV fehlt nach Rückkehr der Daten");
+}
+
+/// Gespeicherter Wasserballast über dem Höchstwert wird nach dem Laden begrenzt; ein erlaubter
+/// Wert, der nur über dem Höchstwert des Standardmusters liegt, bleibt.
+#[test]
+fn f16_gespeicherter_ballast_wird_nach_dem_laden_begrenzt() {
+    for (max, soll) in [(100.0, 100.0), (600.0, 500.0)] {
+        let mut r = R::new();
+        for (id, v) in [(PersistenceId::WaterBallast, 500.0), (PersistenceId::MaxBallast, max)] {
+            r.pers.enqueue(PersistenceItem::from_f32(id, v)).ok().unwrap();
+            r.run(50);
+        }
+        r.run(6000);
+        assert_eq!(r.cm.glider_data.water_ballast.to_kg(), soll, "Höchstwert {max}");
+    }
+}

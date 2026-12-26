@@ -140,6 +140,10 @@ impl CoreController {
             if idx == 6 && !roll_pitch_available {
                 continue;
             }
+            // ohne gültiges Vario kein PLARV: eine 0 sähe wie ein Messwert aus
+            if idx == 7 && !cm.control.vario_valid {
+                continue;
+            }
 
             return match idx {
                 // rarely sent

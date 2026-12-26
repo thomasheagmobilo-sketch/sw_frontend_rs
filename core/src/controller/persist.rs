@@ -414,6 +414,17 @@ fn limit_water_ballast(cm: &CoreModel, item: PersistenceItem) -> PersistenceItem
     }
 }
 
+/// Der Wasserballast wird vor dem Muster und dessen Höchstwert geladen. Deshalb wird ein zu
+/// großer gespeicherter Wert erst begrenzt, wenn alle Einstellungen geladen sind.
+pub fn limit_restored_ballast(cc: &mut CoreController, cm: &mut CoreModel) {
+    let ballast = cm.glider_data.water_ballast.to_kg();
+    let item = PersistenceItem::from_f32(PersistenceId::WaterBallast, ballast);
+    let limited = limit_water_ballast(cm, item);
+    if limited.data != item.data {
+        let _ = restore_item(cc, cm, limited);
+    }
+}
+
 pub fn persist_set(
     cc: &mut CoreController,
     cm: &mut CoreModel,
@@ -571,6 +582,8 @@ pub fn set_date_time(cm: &mut CoreModel, cc: &mut CoreController, date_time: Dat
         && !cc.club_reset_done
         && cm.sensor.gps_speed_valid
         && cm.sensor.gps_ground_speed < CLUB_RESET_MAX_SPEED_KMH.km_h()
+        // bei starkem Gegenwind ist die Fahrt über Grund auch im Flug klein
+        && cm.sensor.airspeed.tas() < CLUB_RESET_MAX_SPEED_KMH.km_h()
     {
         cc.club_reset_pending = false;
         cc.club_reset_done = true;

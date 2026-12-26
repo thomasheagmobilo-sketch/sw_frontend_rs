@@ -1,5 +1,5 @@
 use crate::{
-    controller::persist::{persist_set, set_vario_mode},
+    controller::persist::{limit_restored_ballast, persist_set, set_vario_mode},
     flight_physics::{
         best_climb::{advise, settle, CirclePolar, FlightState},
         Polar,
@@ -12,6 +12,9 @@ use crate::{
 use num::clamp;
 
 const BEST_CLIMB_POLAR_PERIOD_S: u32 = 5;
+
+/// Nach dieser Zeit (3 s, in 100 ms) sind alle gespeicherten Einstellungen geladen
+const SETTINGS_LOADED_TICKS: u32 = 30;
 
 /// Frame "set system wide config item" mit der Kreisflugpolare für den Sensor
 pub fn best_climb_polar_frame(polar: Option<CirclePolar>) -> Option<Frame> {
@@ -225,6 +228,9 @@ fn send_can_nmea(cm: &mut CoreModel, cc: &mut CoreController) {
 }
 
 fn process_hardware_pins(cm: &mut CoreModel, cc: &mut CoreController) {
+    if cm.control.alive_ticks >= SETTINGS_LOADED_TICKS {
+        limit_restored_ballast(cc, cm);
+    }
     // check water ballast system
     cc.drain_control.tick_1s(cm);
     if cc.drain_control.is_flowing() {

@@ -608,3 +608,16 @@ fn n40_genau_512k_wird_geloescht() {
     }
     assert_eq!(erase, Some(0x8_0000));
 }
+
+/// Bei starkem Gegenwind (Fahrt über Grund klein, Fahrt durch die Luft groß) kein Zurücksetzen.
+#[test]
+fn verein_gegenwind_im_flug_setzt_nicht_zurueck() {
+    let mut r = verein((2026, 12, 25));
+    r.mc(2.0);
+    r.cm.sensor.airspeed = AirSpeed::from_tas_at_nn(90.0.km_h());
+    r.sekunde(30.0, (2026, 12, 26));
+    assert_eq!(r.standard_profile, 0, "Rücksetzen im Flug bei Gegenwind");
+    r.cm.sensor.airspeed = AirSpeed::from_tas_at_nn(0.0.km_h());
+    r.sekunde(0.0, (2026, 12, 26));
+    assert_eq!(r.standard_profile, 1);
+}
