@@ -56,6 +56,22 @@ where
     }
 }
 
+/// Wert für die Anzeige mit `decimals` Nachkommastellen: was auf null rundet, wird +0.0 (sonst
+/// druckt Rust "-0" bzw. "-0.0"). Andere Werte bleiben unverändert, auch NaN.
+pub fn no_minus_zero(value: f32, decimals: u8) -> f32 {
+    let scale = match decimals {
+        0 => 1.0,
+        1 => 10.0,
+        2 => 100.0,
+        _ => 1000.0,
+    };
+    if value.abs() * scale <= 0.5 {
+        0.0
+    } else {
+        value
+    }
+}
+
 /*#[cfg(test)]
 pub(crate) mod tests {
     use crate::{

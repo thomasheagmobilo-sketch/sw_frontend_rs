@@ -48,6 +48,10 @@ impl CircleStats {
     }
 
     fn update_bin_avg(&mut self, yaw_rad: f32, climb_delta: f32) {
+        // NaN/Inf würden den Mittelwert des Sektors bis zum Ende des Kreisens vergiften
+        if !yaw_rad.is_finite() || !climb_delta.is_finite() {
+            return;
+        }
         let i = Self::idx(yaw_rad).min(BINS - 1);
         self.visited[i] = true;
 
@@ -58,9 +62,9 @@ impl CircleStats {
             return;
         }
 
-        let n = cnt as f32;
-        // Cap effective history to 24 to keep this responsive as a rolling average.
-        let eff_n = n.min(BINS as f32);
+        // Mittelwert über n + 1 Werte (der neue zählt mit), das Gedächtnis ist auf 24 begrenzt,
+        // damit der Sektor als gleitender Mittelwert ansprechbar bleibt.
+        let eff_n = (cnt as f32 + 1.0).min(BINS as f32);
         self.max_min_bins[i] += (climb_delta - self.max_min_bins[i]) / eff_n;
         if self.max_min_counts[i] < BINS as u8 {
             self.max_min_counts[i] += 1;
@@ -126,6 +130,10 @@ impl CircleStats {
         }
 
         let value = diameter_m?;
+        // ein nicht endlicher Wert würde die laufende Summe dauerhaft zerstören
+        if !value.is_finite() {
+            return None;
+        }
 
         if self.diameter_count < BINS {
             self.diameter_window[self.diameter_idx] = value;

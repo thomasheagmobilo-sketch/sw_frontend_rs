@@ -1,7 +1,7 @@
 use crate::{
     controller::SND_EXP_MUL,
     system_of_units::{FloatToSpeed, Speed},
-    tformat,
+    no_minus_zero, tformat,
     view::viewable::{
         centerview::CenterView,
         vario_infoview::{Info3View, LineView},
@@ -160,7 +160,7 @@ impl UnitHorizontalSpeed {
     }
 
     pub fn value_str(&self, speed: Speed) -> String<3> {
-        let s = clamp(self.as_f32(speed), -99.0, 999.0);
+        let s = no_minus_zero(clamp(self.as_f32(speed), -99.0, 999.0), 0);
         tformat!(3, "{:.0}", s).unwrap_or_default()
     }
 }
@@ -222,15 +222,15 @@ impl UnitVerticalSpeed {
     pub fn value_str(&self, speed: Speed) -> String<5> {
         match self {
             UnitVerticalSpeed::Mps => {
-                let s = clamp(speed.to_m_s(), -99.0, 99.0);
+                let s = no_minus_zero(clamp(speed.to_m_s(), -99.0, 99.0), 1);
                 tformat!(5, "{:.1}", s).unwrap_or_default()
             }
             UnitVerticalSpeed::Fpm => {
-                let s = clamp(speed.to_ft_min(), -9999.0, 9999.0);
+                let s = no_minus_zero(clamp(speed.to_ft_min(), -9999.0, 9999.0), 0);
                 tformat!(5, "{:.0}", s).unwrap_or_default()
             }
             UnitVerticalSpeed::Knots => {
-                let s = clamp(speed.to_kt(), -99.0, 99.0);
+                let s = no_minus_zero(clamp(speed.to_kt(), -99.0, 99.0), 1);
                 tformat!(5, "{:.1}", s).unwrap_or_default()
             }
         }
@@ -290,7 +290,7 @@ impl UnitHeight {
             UnitHeight::Meter => height.to_m(),
             UnitHeight::Feet => height.to_ft(),
         };
-        let h = clamp(h, -9999.0, 99999.0);
+        let h = no_minus_zero(clamp(h, -9999.0, 99999.0), 0);
         tformat!(5, "{:.0}", h).unwrap_or_default()
     }
 }

@@ -86,7 +86,9 @@ impl GliderData {
     }
 }
 pub struct Polar {
-    max_speed: Float,     // m/s
+    /// Höchstgeschwindigkeit Vne aus dem Polarenspeicher in m/s. Gemeint ist die angezeigte
+    /// Geschwindigkeit (IAS) laut Flughandbuch, in `polar_store` steht sie in km/h.
+    max_speed: Float,
     density_ratio: Float, // -
     curr: PolarKoefs,     // current koefs
     refer: PolarKoefs,    // reference coefs
@@ -181,7 +183,8 @@ impl Polar {
 
         self.curr.v_min = self.refer.v_min * ratio;
         self.curr.v_ld_max = self.refer.v_ld_max * ratio;
-        self.curr.si_ld_max = self.refer.si_ld_max * ratio;
+        // Mücken verschieben das Sinken im besten Gleiten wie a, b und c um den Faktor bugs
+        self.curr.si_ld_max = glider_data.bugs * self.refer.si_ld_max * ratio;
         self.curr.weight = weight;
 
         // Die Polare kennt keine Überziehgeschwindigkeit, ihr `v_min` ist der Scheitel der
@@ -261,7 +264,7 @@ impl Polar {
         let (met, mc_cready) = (si_met.to_m_s(), st_mc_cready.to_m_s());
         let val = (self.curr.c + met - mc_cready) / self.curr.a;
         let stf = if val > 0.0 { val.sqrt() } else { 0.0 };
-        let stf = self.clamp_speed(stf);
+        let stf = self.clamp_speed_to(stf, self.stf_limit_tas());
         self.airspeed_from_tas(stf)
     }
 
@@ -302,9 +305,28 @@ impl Polar {
         -v / sink_rate
     }
 
+    /// Obergrenze der Sollfahrt als TAS: Vne darf weder als IAS noch als TAS überschritten werden.
+    ///
+    /// In dichter Luft (density_ratio < 1) ist die IAS die engere Grenze, in der Höhe die TAS
+    /// (die Flattergrenze nimmt dort nicht zu, das Flughandbuch senkt Vne mit der Höhe). Es gilt
+    /// immer die niedrigere der beiden Grenzen.
+    fn stf_limit_tas(&self) -> Float {
+        self.max_speed * self.density_ratio.min(1.0)
+    }
+
+    /// Obergrenze für die Polarenrechnung (Sinken, Gleitzahl) als TAS: Vne als IAS. Das Sinken
+    /// darf bei zulässiger IAS in der Höhe nicht stehen bleiben. In dichter Luft bleibt es bei Vne.
+    fn physics_limit_tas(&self) -> Float {
+        self.max_speed * self.density_ratio.max(1.0)
+    }
+
     fn clamp_speed(&self, speed: Float) -> Float {
+        self.clamp_speed_to(speed, self.physics_limit_tas())
+    }
+
+    fn clamp_speed_to(&self, speed: Float, max: Float) -> Float {
         match speed {
-            v if v > self.max_speed => self.max_speed,
+            v if v > max => max,
             v if v < self.curr.v_min => self.curr.v_min,
             v if v.is_nan() => self.curr.v_min,
             _ => speed,

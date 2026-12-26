@@ -266,12 +266,18 @@ pub struct ThermalRx {
 
 impl ThermalRx {
     pub fn receive(&mut self, msg: ThermalMsg, now_tick: u32) {
-        if !self.seen || msg.counter != self.msg.counter {
+        // Nach einer Lücke (Funk oder stehender Zähler) beginnt es wie frisch eingeschaltet:
+        // die Anzeige zeigte zwischendurch "keine Daten", also gilt die Einschaltschwelle.
+        let held = self.trusted && !self.is_stale(now_tick);
+        // Der erste Frame nach einer Funklücke ist frisch, auch wenn der Zähler zufällig gleich
+        // ist. Ein stehender Zähler bei lebenden Frames bleibt dagegen erkennbar.
+        let funk_luecke = now_tick.wrapping_sub(self.rx_tick) > STALE_RX_TICKS;
+        if !self.seen || funk_luecke || msg.counter != self.msg.counter {
             self.counter_tick = now_tick;
         }
         self.seen = true;
         self.rx_tick = now_tick;
-        let limit = if self.trusted {
+        let limit = if held {
             CONFIDENCE_HOLD
         } else {
             CONFIDENCE_MIN

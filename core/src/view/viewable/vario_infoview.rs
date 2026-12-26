@@ -1,5 +1,5 @@
 use crate::{
-    model::DataSource, tformat, Colors, CoreError, CoreModel, DrawImage, FloatToSpeed, Image,
+    model::DataSource, no_minus_zero, tformat, Colors, CoreError, CoreModel, DrawImage, FloatToSpeed, Image,
     Palette,
 };
 use embedded_graphics::{draw_target::DrawTarget, geometry::Point};
@@ -290,7 +290,10 @@ where
     while drift_angle < -180.0 {
         drift_angle += 360.0 // t: 5 h 355 => - 350 correct +10
     }
-    let s = if drift_angle > 0.0 {
+    let drift_angle = no_minus_zero(drift_angle, 0);
+    let s = if !cm.sensor.heading_available() {
+        heapless::String::<12>::try_from("--").unwrap_or_default()
+    } else if drift_angle > 0.0 {
         tformat!(12, "+{:.0}°", drift_angle).unwrap_or_default()
     } else {
         tformat!(12, "{:.0}°", drift_angle).unwrap_or_default()
@@ -383,7 +386,11 @@ where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
     let heading = cm.sensor.euler_yaw.to_degrees();
-    let s = tformat!(8, "{:.0}°", heading).unwrap_or_default();
+    let s = if cm.sensor.heading_available() {
+        tformat!(8, "{:.0}°", heading).unwrap_or_default()
+    } else {
+        heapless::String::<8>::try_from("--").unwrap_or_default()
+    };
 
     draw_centered_line(
         display,
@@ -440,7 +447,7 @@ where
         + cm.device_const.small_font.get_default_line_height())
         * 80
         / 100;
-    let angle = if cm.sensor.airspeed.ias() < 30.0.km_h() {
+    let angle = if cm.sensor.airspeed.ias() < 30.0.km_h() && cm.sensor.heading_available() {
         cm.sensor.euler_yaw
     } else {
         cm.sensor.wind_vector.angle()
@@ -497,7 +504,7 @@ where
         + cm.device_const.small_font.get_default_line_height())
         * 80
         / 100;
-    let angle = if cm.sensor.airspeed.ias() < 30.0.km_h() {
+    let angle = if cm.sensor.airspeed.ias() < 30.0.km_h() && cm.sensor.heading_available() {
         cm.sensor.euler_yaw
     } else {
         cm.sensor.wind_vector.angle()
@@ -736,7 +743,8 @@ fn draw_slip_angle<D>(display: &mut D, cm: &CoreModel, pos: Point) -> Result<(),
 where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
-    let s = tformat!(8, "{:.0}°", cm.sensor.slip_angle.to_degrees()).unwrap_or_default();
+    let slip = no_minus_zero(cm.sensor.slip_angle.to_degrees(), 0);
+    let s = tformat!(8, "{:.0}°", slip).unwrap_or_default();
     draw_centered_line(
         display,
         pos,
@@ -753,7 +761,8 @@ where
     D: DrawTarget<Color = Colors, Error = CoreError> + DrawImage,
 {
     let s = if cm.sensor.roll_pitch_available() {
-        tformat!(8, "{:.0}°", cm.sensor.euler_pitch.to_degrees()).unwrap_or_default()
+        let pitch = no_minus_zero(cm.sensor.euler_pitch.to_degrees(), 0);
+        tformat!(8, "{:.0}°", pitch).unwrap_or_default()
     } else {
         heapless::String::<8>::try_from("--").unwrap()
     };

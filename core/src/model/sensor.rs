@@ -130,8 +130,21 @@ impl Sensor {
         (self.larus_box_system_state & 0x0001_0000) != 0
     }
 
+    /// Winkel (Bogenmaß) ist endlich und nicht unsinnig groß (mehr als eine Umdrehung).
+    fn angle_usable(angle: Angle) -> bool {
+        let rad = angle.to_radians();
+        rad.is_finite() && rad.abs() <= 7.0
+    }
+
     pub fn roll_pitch_available(&self) -> bool {
         !self.horizon_blocked()
+            && Self::angle_usable(self.euler_roll)
+            && Self::angle_usable(self.euler_pitch)
+    }
+
+    /// Der Kurs (Yaw) ist nutzbar: endlich und nicht unsinnig groß.
+    pub fn heading_available(&self) -> bool {
+        Self::angle_usable(self.euler_yaw)
     }
 
     pub fn gnss_velocity_accuracy_bad(&self) -> bool {

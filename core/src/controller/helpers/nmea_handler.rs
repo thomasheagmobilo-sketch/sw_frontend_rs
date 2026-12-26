@@ -135,7 +135,7 @@ impl CoreController {
         if let Some(id) = self.nmea_buffer.pers_id.pop_front() {
             return self.nmea_plars(cm, id);
         }
-        let roll_pitch_available = cm.sensor.roll_pitch_available();
+        let roll_pitch_available = cm.sensor.roll_pitch_available() && cm.sensor.heading_available();
         while let Some(idx) = self.nmea_buffer.to_send.pop() {
             if idx == 6 && !roll_pitch_available {
                 continue;

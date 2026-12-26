@@ -1,6 +1,6 @@
 use crate::{
     model::{CoreModel, SystemState},
-    tformat,
+    no_minus_zero, tformat,
     utils::Colors,
     CoreError, DrawImage,
 };
@@ -192,7 +192,12 @@ impl DeviceLineView {
             DeviceLineView::AhrsPitch => LineInfo {
                 name: "AHRS Pitch: ",
                 value: if cm.sensor.roll_pitch_available() {
-                    tformat!(30, "{:.0}°", cm.sensor.euler_pitch.to_degrees()).unwrap_or_default()
+                    tformat!(
+                        30,
+                        "{:.0}°",
+                        no_minus_zero(cm.sensor.euler_pitch.to_degrees(), 0)
+                    )
+                    .unwrap_or_default()
                 } else {
                     tformat!(30, "-").unwrap_or_default()
                 },
@@ -200,14 +205,23 @@ impl DeviceLineView {
             DeviceLineView::AhrsRoll => LineInfo {
                 name: "AHRS Roll: ",
                 value: if cm.sensor.roll_pitch_available() {
-                    tformat!(30, "{:.0}°", cm.sensor.euler_roll.to_degrees()).unwrap_or_default()
+                    tformat!(
+                        30,
+                        "{:.0}°",
+                        no_minus_zero(cm.sensor.euler_roll.to_degrees(), 0)
+                    )
+                    .unwrap_or_default()
                 } else {
                     tformat!(30, "-").unwrap_or_default()
                 },
             },
             DeviceLineView::AhrsYaw => LineInfo {
                 name: "AHRS Yaw: ",
-                value: tformat!(30, "{:.0}°", cm.sensor.euler_yaw.to_degrees()).unwrap_or_default(),
+                value: if cm.sensor.heading_available() {
+                    tformat!(30, "{:.0}°", cm.sensor.euler_yaw.to_degrees()).unwrap_or_default()
+                } else {
+                    tformat!(30, "-").unwrap_or_default()
+                },
             },
             DeviceLineView::GnssAccuracityOk => LineInfo {
                 name: "GNSS Data: ",
@@ -323,7 +337,11 @@ impl DeviceLineView {
             },
             DeviceLineView::NickAngle => LineInfo {
                 name: "Nick Angle: ",
-                value: tformat!(30, "{:.0}°", cm.sensor.nick_angle.to_degrees())
+                value: tformat!(
+                    30,
+                    "{:.0}°",
+                    no_minus_zero(cm.sensor.nick_angle.to_degrees(), 0)
+                )
                     .unwrap_or_default(),
             },
             DeviceLineView::Pressure => LineInfo {
@@ -332,12 +350,20 @@ impl DeviceLineView {
             },
             DeviceLineView::SlipAngle => LineInfo {
                 name: "Slip Angle: ",
-                value: tformat!(30, "{:.1} °", cm.sensor.slip_angle.to_degrees())
+                value: tformat!(
+                    30,
+                    "{:.1} °",
+                    no_minus_zero(cm.sensor.slip_angle.to_degrees(), 1)
+                )
                     .unwrap_or_default(),
             },
             DeviceLineView::TurnRate => LineInfo {
                 name: "Turn Rate: ",
-                value: tformat!(30, "{:.0} °/s", cm.sensor.turn_rate.to_deg_s())
+                value: tformat!(
+                    30,
+                    "{:.0} °/s",
+                    no_minus_zero(cm.sensor.turn_rate.to_deg_s(), 0)
+                )
                     .unwrap_or_default(),
             },
             DeviceLineView::HorizonAvailable => LineInfo {
