@@ -236,7 +236,10 @@ fn process_hardware_pins(cm: &mut CoreModel, cc: &mut CoreController) {
             Echo::NmeaAndCan,
         )
     }
-    let _ = cc.gear_alarm_control.alarm_is_active(cm);
+    // also catches an alarm state that arises from loaded settings
+    let gear_alarm = cc.gear_alarm_control.alarm_is_active(cm);
+    cc.sound_control
+        .set_scenario(crate::controller::sound::SoundScenario::GearAlarm, gear_alarm);
 
     if let Some(state) = cc.flash_control.tick_1s(cm) {
         let _ = cc.queue_to_idle_task.enqueue(IdleEvent::Output1(state));

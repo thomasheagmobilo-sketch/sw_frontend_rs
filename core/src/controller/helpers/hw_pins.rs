@@ -274,6 +274,8 @@ impl FlashControl {
 pub struct SpeedToFlyControl {
     pin_function: InTogglePinFunction,
     vario_mode: VarioMode,
+    // raw pin state: the function may be loaded after the first pin event
+    raw_state: Option<PinState>,
 }
 
 impl Default for SpeedToFlyControl {
@@ -281,6 +283,7 @@ impl Default for SpeedToFlyControl {
         SpeedToFlyControl {
             pin_function: InTogglePinFunction::None,
             vario_mode: VarioMode::Vario,
+            raw_state: None,
         }
     }
 }
@@ -288,6 +291,11 @@ impl Default for SpeedToFlyControl {
 impl SpeedToFlyControl {
     pub fn set_state(&mut self, cm: &mut CoreModel, pin_state: PinState) {
         cm.control.hw_pins.in_speed_to_fly = pin_state;
+        self.raw_state = Some(pin_state);
+        self.apply_state(pin_state);
+    }
+
+    fn apply_state(&mut self, pin_state: PinState) {
         self.vario_mode = match pin_state {
             PinState::High => match self.pin_function {
                 InTogglePinFunction::None => return,
@@ -310,6 +318,12 @@ impl SpeedToFlyControl {
 
     pub fn set_pin_function(&mut self, pin_function: InTogglePinFunction) {
         self.pin_function = pin_function;
+        // A pin state seen before the function was known counts now (not for toggling)
+        if let Some(pin_state) = self.raw_state {
+            if pin_function != InTogglePinFunction::OnToggled {
+                self.apply_state(pin_state);
+            }
+        }
     }
 
     pub fn vario_mode(&self) -> VarioMode {
@@ -357,8 +371,9 @@ pub struct GearAlarmControl {
     gear_pins: GearPins,
     pin_gear_or_both_function: InPinFunction,
     pin_airbrakes_function: InPinFunction,
-    gear_state: bool,
-    airbrakes_state: bool,
+    // raw pin states: the function may be loaded after the first pin event
+    raw_gear: Option<PinState>,
+    raw_airbrakes: Option<PinState>,
     silent_mode: bool,
 }
 
@@ -368,36 +383,54 @@ impl Default for GearAlarmControl {
             gear_pins: GearPins::TwoPinMode,
             pin_gear_or_both_function: InPinFunction::None,
             pin_airbrakes_function: InPinFunction::None,
-            gear_state: false,
-            airbrakes_state: false,
+            raw_gear: None,
+            raw_airbrakes: None,
             silent_mode: false,
         }
     }
 }
 
+/// True if the pin is in its active state according to the configured function
+fn pin_is_active(function: InPinFunction, state: Option<PinState>) -> bool {
+    match (function, state) {
+        (InPinFunction::OnClose, Some(PinState::Low)) => true,
+        (InPinFunction::OnOpen, Some(PinState::High)) => true,
+        _ => false,
+    }
+}
+
 impl GearAlarmControl {
-    // sets the pin state and returns alarm active true/false
+    // sets the pin state and returns true, if the alarm sound is wanted
     pub fn set_gear_pin_state(&mut self, cm: &mut CoreModel, state: PinState) -> bool {
-        self.gear_state = match self.pin_gear_or_both_function {
-            InPinFunction::None => false,
-            InPinFunction::OnClose => match state {
-                PinState::High => false,
-                PinState::Low => true,
-            },
-            InPinFunction::OnOpen => match state {
-                PinState::High => true,
-                PinState::Low => false,
-            },
-        };
+        self.raw_gear = Some(state);
         cm.control.hw_pins.in_gear = state;
         self.alarm_is_active(cm)
+    }
+
+    // true while the alarm condition exists, regardless of silent mode
+    fn alarm_condition(&self) -> bool {
+        let gear = pin_is_active(self.pin_gear_or_both_function, self.raw_gear);
+        match self.gear_pins {
+            GearPins::OnePinMode => gear,
+            GearPins::TwoPinMode => {
+                gear && pin_is_active(self.pin_airbrakes_function, self.raw_airbrakes)
+            }
+        }
+    }
+
+    // true, if the alarm is present and not silenced by the pilot
+    pub fn is_audible(&self) -> bool {
+        self.alarm_condition() && !self.silent_mode
     }
 
     pub fn silent_mode(&mut self, cm: &mut CoreModel) {
         self.silent_mode = true;
         cm.control.vislible_icons.show(VisibleIcon::GearAlarm);
-        if let Overlay1Display::Info(_) = cm.config.overlay1_display {
-            cm.config.overlay1_display = Overlay1Display::None;
+        // close only the own overlay, not a foreign one
+        if cm.config.type_of_info == TypeOfInfo::GearAlarm {
+            if let Overlay1Display::Info(_) = cm.config.overlay1_display {
+                cm.config.overlay1_display = Overlay1Display::None;
+            }
             cm.config.type_of_info = TypeOfInfo::None;
         }
     }
@@ -411,17 +444,7 @@ impl GearAlarmControl {
     }
 
     pub fn set_airbrakes_pin_state(&mut self, cm: &mut CoreModel, state: PinState) -> bool {
-        self.airbrakes_state = match self.pin_airbrakes_function {
-            InPinFunction::None => false,
-            InPinFunction::OnClose => match state {
-                PinState::High => false,
-                PinState::Low => true,
-            },
-            InPinFunction::OnOpen => match state {
-                PinState::High => true,
-                PinState::Low => false,
-            },
-        };
+        self.raw_airbrakes = Some(state);
         cm.control.hw_pins.in_breakes = state;
         self.alarm_is_active(cm)
     }
@@ -442,17 +465,24 @@ impl GearAlarmControl {
         self.gear_pins = mode;
     }
 
+    // Evaluates the raw pin states with the current configuration, shows or hides the overlay
+    // and returns true, if the alarm sound is wanted (alarm present and not silenced).
     pub fn alarm_is_active(&mut self, cm: &mut CoreModel) -> bool {
-        let alarm = match self.gear_pins {
-            GearPins::OnePinMode => self.gear_state,
-            GearPins::TwoPinMode => self.gear_state && self.airbrakes_state,
-        };
+        let alarm = self.alarm_condition();
 
         let mode = cm.device_const.misc.overlay_mode;
         if alarm {
-            if !self.silent_mode && cm.config.overlay1_display == Overlay1Display::None {
-                cm.config.overlay1_display = Overlay1Display::Info(mode);
-                cm.config.type_of_info = TypeOfInfo::GearAlarm;
+            if !self.silent_mode {
+                // the alarm may displace the water ballast info, but no other overlay
+                let free = match cm.config.overlay1_display {
+                    Overlay1Display::None => true,
+                    Overlay1Display::Info(_) => cm.config.type_of_info == TypeOfInfo::WaterBallast,
+                    _ => false,
+                };
+                if free {
+                    cm.config.overlay1_display = Overlay1Display::Info(mode);
+                    cm.config.type_of_info = TypeOfInfo::GearAlarm;
+                }
             }
         } else {
             if cm.config.type_of_info == TypeOfInfo::GearAlarm {
@@ -464,6 +494,6 @@ impl GearAlarmControl {
             cm.control.vislible_icons.hide(VisibleIcon::GearAlarm);
             self.silent_mode = false;
         }
-        alarm
+        alarm && !self.silent_mode
     }
 }

@@ -40,7 +40,7 @@ use crate::{
     flight_physics::Polar,
     model::BaseDisplay,
     model::{
-        CirclingDirection, DataSource, Overlay1Display, OverlayMode, TypeOfInfo, VarioModeControl,
+        CirclingDirection, DataSource, Overlay1Display, OverlayMode, VarioModeControl,
     },
     system_of_units::{FloatToAngularVelocity, FloatToSpeed, Speed},
     utils::{KeyEvent, PIdleEvents, Pt1},
@@ -356,15 +356,12 @@ impl CoreController {
 
     // Event handler for keystrokes
     fn key_action(&mut self, cm: &mut CoreModel, mut key_event: KeyEvent) {
-        if key_event == KeyEvent::BtnEncS3 {
-            if let Overlay1Display::Info(_) = cm.config.overlay1_display {
-                if cm.config.type_of_info == TypeOfInfo::GearAlarm {
-                    self.sound_control
-                        .set_scenario(sound::SoundScenario::GearAlarm, false);
-                    self.gear_alarm_control.silent_mode(cm);
-                    key_event = KeyEvent::NoEvent;
-                }
-            }
+        // A long press silences the gear alarm in every view, without closing a foreign overlay
+        if key_event == KeyEvent::BtnEncS3 && self.gear_alarm_control.is_audible() {
+            self.sound_control
+                .set_scenario(sound::SoundScenario::GearAlarm, false);
+            self.gear_alarm_control.silent_mode(cm);
+            key_event = KeyEvent::NoEvent;
         }
         fw_update::key_action(&mut key_event, cm, self);
         editor::key_action(&mut key_event, cm, self);

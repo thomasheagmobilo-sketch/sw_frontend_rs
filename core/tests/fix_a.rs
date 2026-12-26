@@ -561,3 +561,232 @@ fn f4_antwort_ohne_offenen_editor_aendert_nichts() {
     r.can(config_value(0x2000, 0.1));
     assert_eq!(zeile(&r), vorher, "Antwort ohne offenen Editor hat den Editorinhalt verändert");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Fund 36: Fahrwerksalarm bei Startzustand; Fund 41: Fahrwerkston in jeder Ansicht quittierbar
+// ---------------------------------------------------------------------------------------------
+
+use InputPinState::{Io1, Io2, Io3, Io4};
+use PinState::{High, Low};
+
+impl R {
+    /// Lädt Fahrwerks-/Klappenpin (beide "geschlossen = aktiv") und Betriebsart (1 = zwei Pins)
+    fn eeprom(&mut self, mode: u8) {
+        for (id, v) in [
+            (PersistenceId::GearPinConfig, 1),
+            (PersistenceId::AirbrakesPinConfig, 1),
+            (PersistenceId::GearAlarmMode, mode),
+        ] {
+            assert!(self.pers.enqueue(PersistenceItem::from_u8(id, v)).is_ok());
+        }
+        self.run(5);
+    }
+
+    fn pers_item(&mut self, id: PersistenceId, v: u8) {
+        assert!(self.pers.enqueue(PersistenceItem::from_u8(id, v)).is_ok());
+        self.run(5);
+    }
+
+    fn gear_overlay(&self) -> bool {
+        format!("{:?}", self.cm.config.type_of_info) == "GearAlarm"
+            && format!("{:?}", self.cm.config.overlay1_display).starts_with("Info")
+    }
+
+    fn overlay1(&self) -> String {
+        format!("{:?}", self.cm.config.overlay1_display)
+    }
+
+    /// Wasserablass läuft (Ballast 100 kg, Pin Io1 aktiv)
+    fn wasser(&mut self) {
+        self.cm.glider_data.basic_glider_data.max_ballast = 200.0;
+        self.cm.glider_data.water_ballast = 100.0.kg();
+        self.pers_item(PersistenceId::DrainPinConfig, 1);
+        self.io(Io1(Low));
+    }
+}
+
+/// Pins stehen schon im Alarmzustand, bevor die gespeicherten Pinfunktionen geladen werden.
+#[test]
+fn f36_alarmzustand_beim_start_loest_alarm_aus() {
+    let mut r = R::new();
+    r.io(Io3(Low));
+    r.io(Io4(Low));
+    r.eeprom(1);
+    let ton = r.run(5000);
+    assert!(ton, "kein Alarmton, obwohl Fahrwerk eingefahren und Klappen offen");
+    assert!(r.gear_overlay(), "kein Alarm-Overlay");
+}
+
+/// Gegenprobe: Einstellungen zuerst, dann Pins: Alarm wie bisher.
+#[test]
+fn f36_einstellungen_zuerst_dann_pins_alarmiert() {
+    let mut r = R::new();
+    r.eeprom(1);
+    r.io(Io3(Low));
+    r.io(Io4(Low));
+    assert!(r.run(3000) && r.gear_overlay());
+}
+
+/// Neustart im Reiseflug (Fahrwerk ein, Klappen zu), später Klappen auf: Alarm.
+#[test]
+fn f36_neustart_dann_klappen_loest_alarm_aus() {
+    let mut r = R::new();
+    r.io(Io3(Low));
+    r.io(Io4(High));
+    r.eeprom(1);
+    assert!(!r.run(5000), "Probe: kein Alarm bei geschlossenen Klappen");
+    r.io(Io4(Low));
+    assert!(r.run(5000), "Klappen-Flanke löst nach Neustart keinen Alarm aus");
+}
+
+/// Pinfunktion wird erst später (Menü) auf aktiv gestellt, während der Pin schon im Alarmzustand steht.
+#[test]
+fn f36_pinfunktion_spaeter_gesetzt_wertet_zustand_neu_aus() {
+    let mut r = R::new();
+    r.eeprom(1);
+    r.pers_item(PersistenceId::GearPinConfig, 0); // nicht angeschlossen
+    r.io(Io3(Low));
+    r.io(Io4(Low));
+    assert!(!r.run(3000), "Probe: ohne Pinfunktion kein Alarm");
+    r.pers_item(PersistenceId::GearPinConfig, 1);
+    assert!(r.run(3000), "Alarm nach Umstellen der Pinfunktion bleibt aus");
+}
+
+/// Vor dem Laden der Einstellungen gibt es keinen Alarm.
+#[test]
+fn f36_vor_laden_der_einstellungen_kein_alarm() {
+    let mut r = R::new();
+    r.io(Io3(Low));
+    r.io(Io4(Low));
+    assert!(!r.run(5000), "Alarmton ohne geladene Einstellungen");
+    assert!(!r.gear_overlay(), "Alarm-Overlay ohne geladene Einstellungen");
+}
+
+/// Am Boden mit ausgefahrenem Fahrwerk nach dem Einschalten: kein Alarm.
+#[test]
+fn f36_boden_fahrwerk_ausgefahren_kein_alarm() {
+    let mut r = R::new();
+    r.io(Io3(High)); // Fahrwerk ausgefahren
+    r.io(Io4(Low)); // Klappen offen
+    r.eeprom(1);
+    assert!(!r.run(5000), "Alarmton bei ausgefahrenem Fahrwerk");
+    assert!(!r.gear_overlay());
+}
+
+/// Stummschalten hält bis zum Ende des Alarmzustands, danach gilt ein neuer Alarm wieder.
+#[test]
+fn f36_stumm_haelt_bis_ende_des_alarmzustands() {
+    let mut r = R::new();
+    r.eeprom(1);
+    r.io(Io3(Low));
+    r.io(Io4(Low));
+    assert!(r.run(3000), "Probe: Alarm");
+    r.key(KeyEvent::BtnEncS3);
+    r.run(200);
+    assert!(!r.run(5000), "Ton nach Stummschalten");
+    r.io(Io4(High)); // Klappen zu: Alarmzustand endet
+    r.run(2000);
+    r.io(Io4(Low)); // Klappen wieder auf: neuer Alarm
+    assert!(r.run(3000), "neuer Alarm nach Ende des Alarmzustands bleibt stumm");
+}
+
+/// Geschalteter Sollfahrt-Pin, der schon beim Start steht, gilt nach dem Laden der Funktion.
+#[test]
+fn f36_sollfahrtpin_startzustand_gilt_nach_laden_der_funktion() {
+    let mut r = R::new();
+    r.pers_item(PersistenceId::VarioModeControl, 1); // Umschaltung per Eingang
+    r.io(Io2(Low)); // Schalter auf Sollfahrt (bei "geschlossen = Vario")
+    r.pers_item(PersistenceId::SpeedToFlyPinConfig, 1);
+    r.run(2500);
+    assert!(
+        r.cm.control.vario_mode == VarioMode::SpeedToFly,
+        "Schalterstellung vor dem Laden der Funktion geht verloren"
+    );
+}
+
+/// Wasserablass: Pin steht vor dem Laden der Funktion schon aktiv (bisher schon richtig).
+#[test]
+fn f36_ablasspin_startzustand_gilt_nach_laden_der_funktion() {
+    let mut r = R::new();
+    r.cm.glider_data.basic_glider_data.max_ballast = 200.0;
+    r.cm.glider_data.water_ballast = 100.0.kg();
+    r.io(Io1(Low));
+    r.pers_item(PersistenceId::DrainPinConfig, 1);
+    r.run(3500);
+    assert!(r.cm.glider_data.water_ballast.to_kg() < 99.0, "Ballast läuft nicht ab");
+}
+
+/// Fund 41 (a): Wasser läuft ab (Info-Overlay belegt), dann Alarm: Overlay und Quittieren gehen.
+#[test]
+fn f41_alarm_waehrend_wasserablass_zeigt_overlay_und_ist_quittierbar() {
+    let mut r = R::new();
+    r.eeprom(1);
+    r.wasser();
+    r.run(1500);
+    r.io(Io3(Low));
+    r.io(Io4(Low));
+    assert!(r.run(2000), "Probe: Ton");
+    assert!(r.gear_overlay(), "Alarmtext fehlt beim Wasserablass");
+    r.key(KeyEvent::BtnEncS3);
+    r.run(200);
+    assert!(!r.run(5000), "Ton nach einem langen Tastendruck weiter an");
+}
+
+/// Fund 41 (b): Menü offen: ein Druck stellt den Ton ab und lässt das Menü offen.
+#[test]
+fn f41_alarm_bei_offenem_menue_ein_druck_quittiert_ohne_menue_zu_schliessen() {
+    let mut r = R::new();
+    r.eeprom(1);
+    r.key(KeyEvent::BtnEnc); // Flugmenü
+    r.run(100);
+    assert!(r.overlay1().starts_with("Menu"), "Probe: Menü offen: {}", r.overlay1());
+    r.io(Io3(Low));
+    r.io(Io4(Low));
+    assert!(r.run(2000), "Probe: Ton");
+    r.key(KeyEvent::BtnEncS3);
+    r.run(200);
+    assert!(!r.run(5000), "Ton nach dem ersten Druck weiter an");
+    assert!(r.overlay1().starts_with("Menu"), "Menü wurde geschlossen: {}", r.overlay1());
+}
+
+/// Fund 41 (c): Editor offen: ein Druck quittiert, der Editor bleibt offen.
+#[test]
+fn f41_alarm_bei_offenem_editor_ein_druck_quittiert_ohne_editor_zu_schliessen() {
+    let mut r = R::new();
+    r.eeprom(1);
+    r.key(KeyEvent::Rotary1Right); // MC-Editor
+    assert!(r.cm.control.editor.active);
+    r.io(Io3(Low));
+    r.io(Io4(Low));
+    assert!(r.run(2000), "Probe: Ton");
+    r.key(KeyEvent::BtnEncS3);
+    r.run(200);
+    // (der Editor schliesst sich später von selbst per Zeitablauf, daher gleich prüfen)
+    assert!(r.cm.control.editor.active, "Editor wurde geschlossen");
+    assert!(!r.run(5000), "Ton nach dem ersten Druck weiter an");
+}
+
+/// Ein langer Druck ohne Alarm bleibt wirkungslos für den Alarm (öffnet weiter die Einstellungen).
+#[test]
+fn f41_langer_druck_ohne_alarm_oeffnet_weiter_das_einstellungsmenue() {
+    let mut r = R::new();
+    r.eeprom(1);
+    r.key(KeyEvent::BtnEncS3);
+    assert!(r.overlay1().starts_with("Menu"), "Einstellungsmenü nicht geöffnet: {}", r.overlay1());
+}
+
+/// Fund 41 (d): Ein-Pin-Modus, quittiert; Flanke am unbenutzten Pin startet den Ton nicht neu.
+#[test]
+fn f41_ein_pin_modus_flanke_am_anderen_pin_startet_ton_nicht_neu() {
+    let mut r = R::new();
+    r.eeprom(0);
+    r.io(Io3(Low));
+    assert!(r.run(2000), "Probe: Ton");
+    r.key(KeyEvent::BtnEncS3);
+    r.run(200);
+    assert!(!r.run(3000), "Probe: quittiert");
+    r.io(Io4(Low));
+    assert!(!r.run(3000), "quittierter Ton beginnt durch unbenutzten Pin neu");
+    r.io(Io4(High));
+    assert!(!r.run(3000), "quittierter Ton beginnt durch Pinflanke neu");
+}
