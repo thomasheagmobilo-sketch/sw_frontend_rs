@@ -392,11 +392,11 @@ impl Default for GearAlarmControl {
 
 /// True if the pin is in its active state according to the configured function
 fn pin_is_active(function: InPinFunction, state: Option<PinState>) -> bool {
-    match (function, state) {
-        (InPinFunction::OnClose, Some(PinState::Low)) => true,
-        (InPinFunction::OnOpen, Some(PinState::High)) => true,
-        _ => false,
-    }
+    matches!(
+        (function, state),
+        (InPinFunction::OnClose, Some(PinState::Low))
+            | (InPinFunction::OnOpen, Some(PinState::High))
+    )
 }
 
 impl GearAlarmControl {

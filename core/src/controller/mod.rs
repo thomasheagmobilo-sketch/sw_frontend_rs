@@ -20,8 +20,8 @@ mod menu;
 pub use menu::{close_menu_display, close_menu_timeout, MenuControl};
 
 mod fw_update;
-pub use fw_update::MAX_FW_IMAGE_SIZE;
 use fw_update::FwUpdateController;
+pub use fw_update::MAX_FW_IMAGE_SIZE;
 
 mod sound;
 pub use sound::{
@@ -40,9 +40,7 @@ use crate::{
     common::PTxFrames,
     flight_physics::Polar,
     model::BaseDisplay,
-    model::{
-        CirclingDirection, DataSource, Overlay1Display, OverlayMode, VarioModeControl,
-    },
+    model::{CirclingDirection, DataSource, Overlay1Display, OverlayMode, VarioModeControl},
     system_of_units::{FloatToAngularVelocity, FloatToSpeed, Speed},
     utils::{KeyEvent, PIdleEvents, Pt1},
     CPersistenceItems, CoreModel, DeviceEvent, Editable, Event, IdleEvent, InputPinState,

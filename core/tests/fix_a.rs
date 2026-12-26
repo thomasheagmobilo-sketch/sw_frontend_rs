@@ -116,15 +116,37 @@ fn sensor_frames(climb: f32, avg: f32) -> Vec<Frame> {
 fn f1_nach_sensorausfall_keine_alten_werte_und_kein_ton() {
     let mut r = R::new();
     r.run_with(25, &|_| sensor_frames(2.0, 1.5));
-    assert_eq!(r.cm.calculated.sound_params.gain, 3, "Probe: Ton im Steigen");
-    assert!(r.cm.sensor.climb_rate.to_m_s() > 1.9, "Probe: Steigen vorhanden");
+    assert_eq!(
+        r.cm.calculated.sound_params.gain, 3,
+        "Probe: Ton im Steigen"
+    );
+    assert!(
+        r.cm.sensor.climb_rate.to_m_s() > 1.9,
+        "Probe: Steigen vorhanden"
+    );
     r.run(3500);
     let s = &r.cm.sensor;
     assert_eq!(s.climb_rate.to_m_s(), 0.0, "Steigen eingefroren");
-    assert_eq!(s.vario_or_netto_rate.to_m_s(), 0.0, "Netto/Vario eingefroren");
-    assert_eq!(s.average_climb_rate.to_m_s(), 0.0, "Mittelwert Sensor eingefroren");
-    assert_eq!(s.turn_rate.to_rad_s(), 0.0, "Drehrate eingefroren (Phantom-Kreisflug)");
-    assert_eq!(r.cm.calculated.av2_climb_rate.to_m_s(), 0.0, "Mittelwert Display eingefroren");
+    assert_eq!(
+        s.vario_or_netto_rate.to_m_s(),
+        0.0,
+        "Netto/Vario eingefroren"
+    );
+    assert_eq!(
+        s.average_climb_rate.to_m_s(),
+        0.0,
+        "Mittelwert Sensor eingefroren"
+    );
+    assert_eq!(
+        s.turn_rate.to_rad_s(),
+        0.0,
+        "Drehrate eingefroren (Phantom-Kreisflug)"
+    );
+    assert_eq!(
+        r.cm.calculated.av2_climb_rate.to_m_s(),
+        0.0,
+        "Mittelwert Display eingefroren"
+    );
     assert_eq!(
         r.cm.calculated.sound_params.gain, 0,
         "Varioton läuft nach Sensorausfall weiter"
@@ -132,7 +154,10 @@ fn f1_nach_sensorausfall_keine_alten_werte_und_kein_ton() {
     // Auch nach langer Stille bleibt es so und der Kreisflug endet
     r.run(60_000);
     assert_eq!(r.cm.calculated.sound_params.gain, 0);
-    assert!(r.cm.control.fly_mode == FlyMode::StraightFlight, "Dauerkreisflug ohne Sensor");
+    assert!(
+        r.cm.control.fly_mode == FlyMode::StraightFlight,
+        "Dauerkreisflug ohne Sensor"
+    );
 }
 
 /// Lücken unter 3 s ändern nichts.
@@ -152,12 +177,22 @@ fn f1_rueckkehr_der_daten_ist_sofort_normal() {
     let mut r = R::new();
     r.run_with(30, &|_| sensor_frames(-3.0, -3.0));
     r.run(5000);
-    assert_eq!(r.cm.sensor.climb_rate.to_m_s(), 0.0, "Probe: Ausfall erkannt");
+    assert_eq!(
+        r.cm.sensor.climb_rate.to_m_s(),
+        0.0,
+        "Probe: Ausfall erkannt"
+    );
     r.run_with(1, &|_| sensor_frames(2.0, 1.5));
     assert!((r.cm.sensor.climb_rate.to_m_s() - 2.0).abs() < 1e-3);
-    assert_eq!(r.cm.calculated.sound_params.gain, 3, "Ton nicht sofort wieder da");
+    assert_eq!(
+        r.cm.calculated.sound_params.gain, 3,
+        "Ton nicht sofort wieder da"
+    );
     let av2 = r.cm.calculated.av2_climb_rate.to_m_s();
-    assert!((av2 - 2.0).abs() < 0.2, "Mittelwert trägt alten Ballast: {av2}");
+    assert!(
+        (av2 - 2.0).abs() < 0.2,
+        "Mittelwert trägt alten Ballast: {av2}"
+    );
 }
 
 /// Nur das GPS-Gerät verstummt, der Vario läuft weiter: Vario bleibt gültig.
@@ -211,11 +246,18 @@ fn f1_bild_nach_ausfall_haengt_nicht_von_steigwerten_ab() {
         for info in INFO1 {
             let a = bild(2.2, true, stf, info);
             let b = bild(-1.3, true, stf, info);
-            assert!(a == b, "Bild nach Ausfall zeigt alte Werte (stf={stf}, {:?})", info.name());
+            assert!(
+                a == b,
+                "Bild nach Ausfall zeigt alte Werte (stf={stf}, {:?})",
+                info.name()
+            );
         }
     }
     // Gegenprobe: mit laufendem Sensor unterscheiden sich die Bilder
-    assert!(bild(2.2, false, false, LineView::AverageClimbRate) != bild(-1.3, false, false, LineView::AverageClimbRate));
+    assert!(
+        bild(2.2, false, false, LineView::AverageClimbRate)
+            != bild(-1.3, false, false, LineView::AverageClimbRate)
+    );
 }
 
 /// Vor dem ersten Vario-Frame zeigt die Seite keinen Zeiger (keine Null, die wie Messwert aussieht).
@@ -234,8 +276,14 @@ fn f1_vor_dem_ersten_frame_ist_kein_zeiger_da() {
     };
     let mit = nadel(true);
     let ohne = nadel(false);
-    assert!(mit > 50, "Probe: Nadel bei gemessener 0 sichtbar ({mit} Punkte)");
-    assert!(ohne < mit / 4, "Nadel ohne jeden Sensorwert gezeichnet ({ohne} Punkte)");
+    assert!(
+        mit > 50,
+        "Probe: Nadel bei gemessener 0 sichtbar ({mit} Punkte)"
+    );
+    assert!(
+        ohne < mit / 4,
+        "Nadel ohne jeden Sensorwert gezeichnet ({ohne} Punkte)"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -255,7 +303,10 @@ fn slave(turn: f32) -> (u16, f32) {
         }
         r.run(1);
     }
-    assert!(r.cm.control.vario_mode == VarioMode::Vario, "Probe taugt nicht");
+    assert!(
+        r.cm.control.vario_mode == VarioMode::Vario,
+        "Probe taugt nicht"
+    );
     (
         r.cm.control.avg_climb_slave_ticks,
         r.cm.calculated.av2_climb_rate.to_m_s(),
@@ -294,9 +345,16 @@ fn f3_kurzer_frame_setzt_mc_nicht_auf_null() {
     let mut r = R::new();
     r.can(sys(1, &[0, 0, 0xcd, 0xcc, 0x0c, 0x40])); // 2,2 m/s
     let vorher = r.cm.config.mc_cready.to_m_s();
-    assert!((vorher - 2.2).abs() < 0.01, "Probe: MC gesetzt, ist {vorher}");
+    assert!(
+        (vorher - 2.2).abs() < 0.01,
+        "Probe: MC gesetzt, ist {vorher}"
+    );
     r.can(sys(1, &[])); // nur 2 Byte: Kennung ohne Wert
-    assert_eq!(r.cm.config.mc_cready.to_m_s(), vorher, "2-Byte-Frame hat MC verstellt");
+    assert_eq!(
+        r.cm.config.mc_cready.to_m_s(),
+        vorher,
+        "2-Byte-Frame hat MC verstellt"
+    );
 }
 
 #[test]
@@ -305,10 +363,16 @@ fn f3_kurzer_frame_laesst_lautstaerke_und_varioart_in_ruhe() {
     r.can(sys(0, &[20, 0, 0, 0, 0, 0]));
     assert_eq!(r.cm.config.volume, 20, "Probe: Lautstärke gesetzt");
     r.can(sys(0, &[])); // 2 Byte: Wert fehlt
-    assert_eq!(r.cm.config.volume, 20, "Lautstärke durch leeren Frame verstellt");
+    assert_eq!(
+        r.cm.config.volume, 20,
+        "Lautstärke durch leeren Frame verstellt"
+    );
     r.cm.control.vario_mode_control = 3u8.into(); // VarioModeControl::Can
     r.can(sys(9, &[1])); // VarioMode = Sollfahrt
-    assert!(r.cm.control.vario_mode == VarioMode::SpeedToFly, "Probe: Vario-Art gesetzt");
+    assert!(
+        r.cm.control.vario_mode == VarioMode::SpeedToFly,
+        "Probe: Vario-Art gesetzt"
+    );
     r.can(sys(9, &[])); // VarioMode ohne Wert
     assert!(
         r.cm.control.vario_mode == VarioMode::SpeedToFly,
@@ -346,7 +410,10 @@ fn f17_dichte_null_und_negativ_werden_abgewiesen() {
     for rho in [0.0_f32, -1.0, 0.05, 5.0, f32::NAN] {
         let mut r = R::new();
         r.can(dichte_frame(1.1));
-        assert!((r.cm.sensor.density.to_kg_m3() - 1.1).abs() < 1e-4, "Probe: gültige Dichte");
+        assert!(
+            (r.cm.sensor.density.to_kg_m3() - 1.1).abs() < 1e-4,
+            "Probe: gültige Dichte"
+        );
         r.can(dichte_frame(rho));
         assert!(
             (r.cm.sensor.density.to_kg_m3() - 1.1).abs() < 1e-4,
@@ -364,7 +431,10 @@ fn f17_gueltige_dichte_wird_uebernommen() {
     let mut r = R::new();
     for rho in [0.25_f32, 0.9, 1.225, 1.55] {
         r.can(dichte_frame(rho));
-        assert!((r.cm.sensor.density.to_kg_m3() - rho).abs() < 1e-4, "Dichte {rho} abgelehnt");
+        assert!(
+            (r.cm.sensor.density.to_kg_m3() - rho).abs() < 1e-4,
+            "Dichte {rho} abgelehnt"
+        );
     }
 }
 
@@ -373,7 +443,10 @@ fn f17_altes_atmosphaerenframe_dichte_null() {
     let mut r = R::new();
     let atm = |d: u32| Frame::Legacy(CanFrame::empty_from_id(0x109).push_u32(90_000).push_u32(d));
     r.can(atm(1100)); // g/m^3
-    assert!((r.cm.sensor.density.to_kg_m3() - 1.1).abs() < 1e-3, "Probe: gültige Dichte");
+    assert!(
+        (r.cm.sensor.density.to_kg_m3() - 1.1).abs() < 1e-3,
+        "Probe: gültige Dichte"
+    );
     r.can(atm(0));
     assert!(
         (r.cm.sensor.density.to_kg_m3() - 1.1).abs() < 1e-3,
@@ -381,7 +454,10 @@ fn f17_altes_atmosphaerenframe_dichte_null() {
         r.cm.sensor.density.to_kg_m3()
     );
     r.can(atm(1200));
-    assert!((r.cm.sensor.density.to_kg_m3() - 1.2).abs() < 1e-3, "gültige Dichte abgelehnt");
+    assert!(
+        (r.cm.sensor.density.to_kg_m3() - 1.2).abs() < 1e-3,
+        "gültige Dichte abgelehnt"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -457,7 +533,10 @@ fn f37_nettoton_intervall_wenn_netto_steigt() {
     r.run(200);
     let sp = &r.cm.calculated.sound_params;
     assert_eq!(sp.gain, 3, "Probe: Ton an");
-    assert!(sp.frequency > r.cm.config.snd_center_freq as u16, "Probe: Ton über Mitte");
+    assert!(
+        sp.frequency > r.cm.config.snd_center_freq as u16,
+        "Probe: Ton über Mitte"
+    );
     assert!(!sp.continuous, "Dauerton, obwohl das Netto steigt");
 }
 
@@ -481,12 +560,20 @@ fn f37_nettoton_dauerton_wenn_netto_sinkt() {
 
 /// CONFIG_VALUE-Antwort der Sensorbox (specific id 0x0f, Kennung u32 + f32)
 fn config_value(id: u32, val: f32) -> Frame {
-    Frame::specific(CanFrame::empty_from_id(0).push_u32(id).push_f32(val), 0x0f, SENSOR)
+    Frame::specific(
+        CanFrame::empty_from_id(0).push_u32(id).push_f32(val),
+        0x0f,
+        SENSOR,
+    )
 }
 
 /// Angezeigte Wertzeile des Editors
 fn zeile(r: &R) -> String {
-    r.cm.control.editor.get_value_line(&r.cm).as_str().to_string()
+    r.cm.control
+        .editor
+        .get_value_line(&r.cm)
+        .as_str()
+        .to_string()
 }
 
 /// Öffnet Einstellungen > Sensorbox > Init Settings > erster Eintrag (Tilt Roll, id 0x2000)
@@ -514,7 +601,11 @@ fn f4_fremde_antwort_im_mc_editor() {
     let mc = r.cm.config.mc_cready.to_m_s();
     r.can(config_value(0x200c, 3.5)); // Antennenbasislänge, nie angefragt
     r.key(KeyEvent::BtnEnc);
-    assert_eq!(r.cm.config.mc_cready.to_m_s(), mc, "Antennenbasislänge als MC übernommen");
+    assert_eq!(
+        r.cm.config.mc_cready.to_m_s(),
+        mc,
+        "Antennenbasislänge als MC übernommen"
+    );
 }
 
 #[test]
@@ -526,11 +617,16 @@ fn f4_fremde_antwort_im_enum_editor() {
     r.key(KeyEvent::Rotary2Right);
     r.key(KeyEvent::BtnEnc);
     r.key(KeyEvent::BtnEnc); // Horizontal Speed
-    assert!(r.cm.control.editor.active && r.cm.control.editor.target == Editable::UnitHorizontalSpeed);
+    assert!(
+        r.cm.control.editor.active && r.cm.control.editor.target == Editable::UnitHorizontalSpeed
+    );
     let vor = r.cm.config.unit_horizontal_speed as u8;
     r.can(config_value(0x200c, 3.5));
     r.key(KeyEvent::Rotary2Right);
-    assert_ne!(r.cm.config.unit_horizontal_speed as u8, vor, "Enum-Editor reagiert nicht mehr");
+    assert_ne!(
+        r.cm.config.unit_horizontal_speed as u8, vor,
+        "Enum-Editor reagiert nicht mehr"
+    );
 }
 
 #[test]
@@ -540,7 +636,11 @@ fn f4_verspaetete_antwort_fuer_anderen_wert_wird_ignoriert() {
     // Antwort für einen anderen Wert (Pitot Offset 0x2003) darf den Tilt-Editor nicht füllen
     let vorher = zeile(&r);
     r.can(config_value(0x2003, 0.7));
-    assert_eq!(zeile(&r), vorher, "Antwort für fremden Wert im Editor angezeigt");
+    assert_eq!(
+        zeile(&r),
+        vorher,
+        "Antwort für fremden Wert im Editor angezeigt"
+    );
 }
 
 #[test]
@@ -549,7 +649,10 @@ fn f4_passende_antwort_wird_angezeigt() {
     editor_tilt_roll(&mut r);
     r.can(config_value(0x2000, 0.1)); // rad -> Grad
     let z = zeile(&r);
-    assert!(z.starts_with("5.7"), "passende Antwort nicht im Editor: {z}");
+    assert!(
+        z.starts_with("5.7"),
+        "passende Antwort nicht im Editor: {z}"
+    );
 }
 
 #[test]
@@ -559,7 +662,11 @@ fn f4_antwort_ohne_offenen_editor_aendert_nichts() {
     r.cm.control.editor.active = false;
     let vorher = zeile(&r);
     r.can(config_value(0x2000, 0.1));
-    assert_eq!(zeile(&r), vorher, "Antwort ohne offenen Editor hat den Editorinhalt verändert");
+    assert_eq!(
+        zeile(&r),
+        vorher,
+        "Antwort ohne offenen Editor hat den Editorinhalt verändert"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -613,7 +720,10 @@ fn f36_alarmzustand_beim_start_loest_alarm_aus() {
     r.io(Io4(Low));
     r.eeprom(1);
     let ton = r.run(5000);
-    assert!(ton, "kein Alarmton, obwohl Fahrwerk eingefahren und Klappen offen");
+    assert!(
+        ton,
+        "kein Alarmton, obwohl Fahrwerk eingefahren und Klappen offen"
+    );
     assert!(r.gear_overlay(), "kein Alarm-Overlay");
 }
 
@@ -636,7 +746,10 @@ fn f36_neustart_dann_klappen_loest_alarm_aus() {
     r.eeprom(1);
     assert!(!r.run(5000), "Probe: kein Alarm bei geschlossenen Klappen");
     r.io(Io4(Low));
-    assert!(r.run(5000), "Klappen-Flanke löst nach Neustart keinen Alarm aus");
+    assert!(
+        r.run(5000),
+        "Klappen-Flanke löst nach Neustart keinen Alarm aus"
+    );
 }
 
 /// Pinfunktion wird erst später (Menü) auf aktiv gestellt, während der Pin schon im Alarmzustand steht.
@@ -649,7 +762,10 @@ fn f36_pinfunktion_spaeter_gesetzt_wertet_zustand_neu_aus() {
     r.io(Io4(Low));
     assert!(!r.run(3000), "Probe: ohne Pinfunktion kein Alarm");
     r.pers_item(PersistenceId::GearPinConfig, 1);
-    assert!(r.run(3000), "Alarm nach Umstellen der Pinfunktion bleibt aus");
+    assert!(
+        r.run(3000),
+        "Alarm nach Umstellen der Pinfunktion bleibt aus"
+    );
 }
 
 /// Vor dem Laden der Einstellungen gibt es keinen Alarm.
@@ -659,7 +775,10 @@ fn f36_vor_laden_der_einstellungen_kein_alarm() {
     r.io(Io3(Low));
     r.io(Io4(Low));
     assert!(!r.run(5000), "Alarmton ohne geladene Einstellungen");
-    assert!(!r.gear_overlay(), "Alarm-Overlay ohne geladene Einstellungen");
+    assert!(
+        !r.gear_overlay(),
+        "Alarm-Overlay ohne geladene Einstellungen"
+    );
 }
 
 /// Am Boden mit ausgefahrenem Fahrwerk nach dem Einschalten: kein Alarm.
@@ -687,7 +806,10 @@ fn f36_stumm_haelt_bis_ende_des_alarmzustands() {
     r.io(Io4(High)); // Klappen zu: Alarmzustand endet
     r.run(2000);
     r.io(Io4(Low)); // Klappen wieder auf: neuer Alarm
-    assert!(r.run(3000), "neuer Alarm nach Ende des Alarmzustands bleibt stumm");
+    assert!(
+        r.run(3000),
+        "neuer Alarm nach Ende des Alarmzustands bleibt stumm"
+    );
 }
 
 /// Geschalteter Sollfahrt-Pin, der schon beim Start steht, gilt nach dem Laden der Funktion.
@@ -713,7 +835,10 @@ fn f36_ablasspin_startzustand_gilt_nach_laden_der_funktion() {
     r.io(Io1(Low));
     r.pers_item(PersistenceId::DrainPinConfig, 1);
     r.run(3500);
-    assert!(r.cm.glider_data.water_ballast.to_kg() < 99.0, "Ballast läuft nicht ab");
+    assert!(
+        r.cm.glider_data.water_ballast.to_kg() < 99.0,
+        "Ballast läuft nicht ab"
+    );
 }
 
 /// Fund 41 (a): Wasser läuft ab (Info-Overlay belegt), dann Alarm: Overlay und Quittieren gehen.
@@ -739,14 +864,22 @@ fn f41_alarm_bei_offenem_menue_ein_druck_quittiert_ohne_menue_zu_schliessen() {
     r.eeprom(1);
     r.key(KeyEvent::BtnEnc); // Flugmenü
     r.run(100);
-    assert!(r.overlay1().starts_with("Menu"), "Probe: Menü offen: {}", r.overlay1());
+    assert!(
+        r.overlay1().starts_with("Menu"),
+        "Probe: Menü offen: {}",
+        r.overlay1()
+    );
     r.io(Io3(Low));
     r.io(Io4(Low));
     assert!(r.run(2000), "Probe: Ton");
     r.key(KeyEvent::BtnEncS3);
     r.run(200);
     assert!(!r.run(5000), "Ton nach dem ersten Druck weiter an");
-    assert!(r.overlay1().starts_with("Menu"), "Menü wurde geschlossen: {}", r.overlay1());
+    assert!(
+        r.overlay1().starts_with("Menu"),
+        "Menü wurde geschlossen: {}",
+        r.overlay1()
+    );
 }
 
 /// Fund 41 (c): Editor offen: ein Druck quittiert, der Editor bleibt offen.
@@ -772,7 +905,11 @@ fn f41_langer_druck_ohne_alarm_oeffnet_weiter_das_einstellungsmenue() {
     let mut r = R::new();
     r.eeprom(1);
     r.key(KeyEvent::BtnEncS3);
-    assert!(r.overlay1().starts_with("Menu"), "Einstellungsmenü nicht geöffnet: {}", r.overlay1());
+    assert!(
+        r.overlay1().starts_with("Menu"),
+        "Einstellungsmenü nicht geöffnet: {}",
+        r.overlay1()
+    );
 }
 
 /// Fund 41 (d): Ein-Pin-Modus, quittiert; Flanke am unbenutzten Pin startet den Ton nicht neu.
@@ -786,7 +923,10 @@ fn f41_ein_pin_modus_flanke_am_anderen_pin_startet_ton_nicht_neu() {
     r.run(200);
     assert!(!r.run(3000), "Probe: quittiert");
     r.io(Io4(Low));
-    assert!(!r.run(3000), "quittierter Ton beginnt durch unbenutzten Pin neu");
+    assert!(
+        !r.run(3000),
+        "quittierter Ton beginnt durch unbenutzten Pin neu"
+    );
     r.io(Io4(High));
     assert!(!r.run(3000), "quittierter Ton beginnt durch Pinflanke neu");
 }
@@ -820,11 +960,21 @@ fn f1_nmea_ohne_vario_kein_plarv() {
 fn f16_gespeicherter_ballast_wird_nach_dem_laden_begrenzt() {
     for (max, soll) in [(100.0, 100.0), (600.0, 500.0)] {
         let mut r = R::new();
-        for (id, v) in [(PersistenceId::WaterBallast, 500.0), (PersistenceId::MaxBallast, max)] {
-            r.pers.enqueue(PersistenceItem::from_f32(id, v)).ok().unwrap();
+        for (id, v) in [
+            (PersistenceId::WaterBallast, 500.0),
+            (PersistenceId::MaxBallast, max),
+        ] {
+            r.pers
+                .enqueue(PersistenceItem::from_f32(id, v))
+                .ok()
+                .unwrap();
             r.run(50);
         }
         r.run(6000);
-        assert_eq!(r.cm.glider_data.water_ballast.to_kg(), soll, "Höchstwert {max}");
+        assert_eq!(
+            r.cm.glider_data.water_ballast.to_kg(),
+            soll,
+            "Höchstwert {max}"
+        );
     }
 }

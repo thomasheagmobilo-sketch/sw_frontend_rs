@@ -7,10 +7,15 @@ use heapless::spsc::Queue;
 use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-pub const SW_VERSION: SwVersion = SwVersion { version: [0, 4, 1, 1] };
-pub const HW_VERSION: HwVersion = HwVersion { version: [1, 0, 0, 0] };
+pub const SW_VERSION: SwVersion = SwVersion {
+    version: [0, 4, 1, 1],
+};
+pub const HW_VERSION: HwVersion = HwVersion {
+    version: [1, 0, 0, 0],
+};
 
 #[allow(unused_imports)]
+#[rustfmt::skip]
 #[path = "../../device/air_avionics_ad57/src/dev_const.rs"]
 mod dev_const;
 
@@ -60,6 +65,7 @@ impl ResetWatch {
     }
 }
 
+#[allow(clippy::empty_loop)] // Gerätecode: wartet auf den Watchdog
 mod idle {
     pub mod stm32f4xx_hal {
         pub mod timer {
@@ -124,7 +130,11 @@ struct Rig {
 const UUID: u32 = 0x1234_5678;
 
 fn rig() -> Rig {
-    rig_with(Some(Eeprom::new(driver::Storage(vec![0; 8192]), |_| false).ok().unwrap()))
+    rig_with(Some(
+        Eeprom::new(driver::Storage(vec![0; 8192]), |_| false)
+            .ok()
+            .unwrap(),
+    ))
 }
 fn rig_with(eeprom: Option<Eeprom<driver::Storage>>) -> Rig {
     let mut cm = CoreModel::new(&dev_const::DEVICE_CONST, UUID);
@@ -135,7 +145,14 @@ fn rig_with(eeprom: Option<Eeprom<driver::Storage>>) -> Rig {
     let q: &'static driver::QEvents = Box::leak(Box::new(driver::QEvents::new()));
     let cc = CoreController::new(&mut cm, p_idle, c_pers, p_tx);
     let idle = IdleLoop::new(eeprom, c_idle, p_pers, q, IndependentWatchdog);
-    Rig { cm, cc, idle, q, tx: Box::new(move || c_tx.dequeue()), ms: 0 }
+    Rig {
+        cm,
+        cc,
+        idle,
+        q,
+        tx: Box::new(move || c_tx.dequeue()),
+        ms: 0,
+    }
 }
 
 impl Rig {
@@ -157,7 +174,10 @@ impl Rig {
     fn update_init(&mut self) {
         let u = UUID.to_le_bytes();
         let d = [1, 0x00, 0x00, 0x04, u[0], u[1], u[2], u[3]]; // 256 KiB
-        let f = Frame::generic(CanFrame::from_slice(0, &d), GenericId::BinaryTransferTD as u16);
+        let f = Frame::generic(
+            CanFrame::from_slice(0, &d),
+            GenericId::BinaryTransferTD as u16,
+        );
         self.cc.read_can_frame(&mut self.cm, &f);
     }
     fn blocked(&self) -> bool {
@@ -187,7 +207,10 @@ fn n39_ad57_update_init_blockiert_nicht_dauerhaft() {
     r.update_init();
     assert!(r.blocked());
     r.run_ms(3000);
-    assert!(r.cm.fw_update.state == DeviceEvent::UploadFailed, "Fehlschlag nicht gemeldet");
+    assert!(
+        r.cm.fw_update.state == DeviceEvent::UploadFailed,
+        "Fehlschlag nicht gemeldet"
+    );
     r.cc.event_handler(Event::KeyItem(KeyEvent::BtnEnc), &mut r.cm);
     r.run_ms(1000);
     assert!(!r.blocked(), "Update-Vollbild bleibt, Tasten wirkungslos");
@@ -206,10 +229,22 @@ fn n39_ad57_flash_vorgaenge_melden_fehlschlag() {
     while let Some(x) = r.q.dequeue() {
         e.push(x);
     }
-    let has = |d: DeviceEvent| e.iter().any(|x| matches!(x, Event::DeviceItem(y) if *y == d));
-    assert!(has(DeviceEvent::FlashEraseFinish(false)), "Löschen nicht als fehlgeschlagen gemeldet");
-    assert!(has(DeviceEvent::FlashWriteFinish(false)), "Schreiben nicht als fehlgeschlagen gemeldet");
-    assert!(has(DeviceEvent::FlashCrcOk(false)), "CRC nicht als fehlgeschlagen gemeldet");
+    let has = |d: DeviceEvent| {
+        e.iter()
+            .any(|x| matches!(x, Event::DeviceItem(y) if *y == d))
+    };
+    assert!(
+        has(DeviceEvent::FlashEraseFinish(false)),
+        "Löschen nicht als fehlgeschlagen gemeldet"
+    );
+    assert!(
+        has(DeviceEvent::FlashWriteFinish(false)),
+        "Schreiben nicht als fehlgeschlagen gemeldet"
+    );
+    assert!(
+        has(DeviceEvent::FlashCrcOk(false)),
+        "CRC nicht als fehlgeschlagen gemeldet"
+    );
 }
 
 /// Fund 10/33: ein einzelner Schreibfehler darf keine Panik auslösen und wird wiederholt.
@@ -223,7 +258,11 @@ fn n10_schreibfehler_ohne_panik_und_mit_wiederholung() {
     WRITE_FAILS.with(|f| f.set(2)); // zwei Fehlversuche, der dritte gelingt
     r.cc.send_idle_event(IdleEvent::SetEepromItem(item));
     assert_eq!(run_idle(&mut r.idle), Ok(()));
-    assert_eq!(WRITE_FAILS.with(|f| f.get()), 0, "Fehlversuche nicht verbraucht");
+    assert_eq!(
+        WRITE_FAILS.with(|f| f.get()),
+        0,
+        "Fehlversuche nicht verbraucht"
+    );
 }
 
 /// Fund 10/33: dauerhafter Fehler beim Schreiben und Löschen: keine Panik, Hund wird gefüttert.
@@ -236,8 +275,14 @@ fn n10_dauerhafter_fehler_ohne_panik_hund_gefuettert() {
     WRITE_FAILS.with(|f| f.set(1000));
     r.cc.send_idle_event(IdleEvent::SetEepromItem(item));
     assert_eq!(run_idle(&mut r.idle), Ok(()), "Schreiben");
-    assert!(FED.with(|f| f.get()) >= fed + 3, "Hund nicht je Versuch gefüttert");
-    r.cc.send_idle_event(IdleEvent::ClearEepromItems(&[PersistenceId::Volume, PersistenceId::McCready]));
+    assert!(
+        FED.with(|f| f.get()) >= fed + 3,
+        "Hund nicht je Versuch gefüttert"
+    );
+    r.cc.send_idle_event(IdleEvent::ClearEepromItems(&[
+        PersistenceId::Volume,
+        PersistenceId::McCready,
+    ]));
     assert_eq!(run_idle(&mut r.idle), Ok(()), "Löschen");
 }
 

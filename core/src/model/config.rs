@@ -1,7 +1,8 @@
 use crate::{
     controller::SND_EXP_MUL,
+    no_minus_zero,
     system_of_units::{FloatToSpeed, Speed},
-    no_minus_zero, tformat,
+    tformat,
     view::viewable::{
         centerview::CenterView,
         vario_infoview::{Info3View, LineView},

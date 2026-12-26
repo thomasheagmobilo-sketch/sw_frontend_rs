@@ -3,8 +3,12 @@ use can_update::TransmittingCommand;
 use corelib::*;
 use heapless::spsc::Queue;
 
-pub const SW_VERSION: SwVersion = SwVersion { version: [0, 4, 1, 1] };
-pub const HW_VERSION: HwVersion = HwVersion { version: [1, 0, 0, 0] };
+pub const SW_VERSION: SwVersion = SwVersion {
+    version: [0, 4, 1, 1],
+};
+pub const HW_VERSION: HwVersion = HwVersion {
+    version: [1, 0, 0, 0],
+};
 
 #[allow(dead_code, unused_imports)]
 #[rustfmt::skip]
@@ -87,7 +91,10 @@ fn satz(body: &str) -> String {
 #[test]
 fn f7_abgeschnittener_satz_verschluckt_naechsten_nicht() {
     let gut = satz("PLARS,H,MC,2.5");
-    for rest in ["$PLARS,H,BAL,0".to_string(), "$PLARS,H,BAL,0.5*".to_string()] {
+    for rest in [
+        "$PLARS,H,BAL,0".to_string(),
+        "$PLARS,H,BAL,0.5*".to_string(),
+    ] {
         umgebung!(cm, cc, ms, _idle);
         cc.nmea_recv_slice(&mut cm, rest.as_bytes());
         cc.nmea_recv_slice(&mut cm, gut.as_bytes());
@@ -97,10 +104,16 @@ fn f7_abgeschnittener_satz_verschluckt_naechsten_nicht() {
 }
 // ---------- 8: Minuten ----------
 fn lat(d: f64) -> String {
-    tformat!(30, "{:n}", Latitude(Coord::from_deg(d))).unwrap().as_str().to_string()
+    tformat!(30, "{:n}", Latitude(Coord::from_deg(d)))
+        .unwrap()
+        .as_str()
+        .to_string()
 }
 fn lon(d: f64) -> String {
-    tformat!(30, "{:n}", Longitude(Coord::from_deg(d))).unwrap().as_str().to_string()
+    tformat!(30, "{:n}", Longitude(Coord::from_deg(d)))
+        .unwrap()
+        .as_str()
+        .to_string()
 }
 #[test]
 fn f8_uebertrag_statt_minuten_60() {
@@ -167,7 +180,11 @@ fn f8_saetze_mit_koordinaten_laenge_und_pruefsumme() {
         let s = String::from_utf8_lossy(s).to_string();
         if s.starts_with("$GPRMC") || s.starts_with("$GPGGA") {
             n += 1;
-            assert!(s.contains(",0530.00000,S,17959.99940,W,") || s.contains(",0530.00000,S,18000.00000,W,"), "{s}");
+            assert!(
+                s.contains(",0530.00000,S,17959.99940,W,")
+                    || s.contains(",0530.00000,S,18000.00000,W,"),
+                "{s}"
+            );
             assert!(s.ends_with("\r\n") && pruefsumme_ok(&s), "{s}");
             assert!(s.len() <= 82, "{s}");
         }
@@ -204,12 +221,26 @@ fn f9_satz_mit_minus_aendert_mc_nicht() {
 
 // ---------- 25: Timer schließen fremde Overlays nicht ----------
 fn generic(cc: &mut CoreController, cm: &mut CoreModel, id: u16, d: CanFrame) {
-    cc.read_can_frame(cm, &Frame::Generic(GenericFrame { can_frame: d, generic_id: id }));
+    cc.read_can_frame(
+        cm,
+        &Frame::Generic(GenericFrame {
+            can_frame: d,
+            generic_id: id,
+        }),
+    );
 }
 fn update_init(cc: &mut CoreController, cm: &mut CoreModel) {
-    let p = TransmittingCommand::UpdateInit { image_len: 100_000, uuid: UUID }.encode().unwrap();
+    let p = TransmittingCommand::UpdateInit {
+        image_len: 100_000,
+        uuid: UUID,
+    }
+    .encode()
+    .unwrap();
     generic(cc, cm, 3, CanFrame::from_slice(0, p.as_slice().unwrap()));
-    assert!(cm.fw_update.state == DeviceEvent::PrepareFwUpload, "Update nicht angenommen");
+    assert!(
+        cm.fw_update.state == DeviceEvent::PrepareFwUpload,
+        "Update nicht angenommen"
+    );
 }
 #[test]
 fn f25_update_anzeige_bleibt_nach_editor_timer() {
@@ -219,7 +250,10 @@ fn f25_update_anzeige_bleibt_nach_editor_timer() {
     update_init(&mut cc, &mut cm);
     let upload = cm.config.overlay1_display;
     lauf(&mut cc, &mut cm, &mut ms, 6000);
-    assert!(cm.config.overlay1_display == upload, "Update-Anzeige verschwunden");
+    assert!(
+        cm.config.overlay1_display == upload,
+        "Update-Anzeige verschwunden"
+    );
     assert!(!cm.control.editor.active);
 }
 #[test]
@@ -230,13 +264,19 @@ fn f25_update_anzeige_bleibt_nach_menue_timer() {
     update_init(&mut cc, &mut cm);
     let upload = cm.config.overlay1_display;
     lauf(&mut cc, &mut cm, &mut ms, 8_000);
-    assert!(cm.config.overlay1_display == upload, "Update-Anzeige verschwunden");
+    assert!(
+        cm.config.overlay1_display == upload,
+        "Update-Anzeige verschwunden"
+    );
 }
 #[test]
 fn f25_menue_timer_schliesst_eigenes_menue() {
     umgebung!(cm, cc, ms, _idle);
     taste(&mut cc, &mut cm, KeyEvent::BtnEnc);
-    assert!(matches!(cm.config.overlay1_display, Overlay1Display::Menu(_)));
+    assert!(matches!(
+        cm.config.overlay1_display,
+        Overlay1Display::Menu(_)
+    ));
     lauf(&mut cc, &mut cm, &mut ms, 35_000);
     assert!(cm.config.overlay1_display == Overlay1Display::None);
 }
@@ -244,7 +284,10 @@ fn f25_menue_timer_schliesst_eigenes_menue() {
 fn f25_editor_timer_schliesst_eigenen_editor() {
     umgebung!(cm, cc, ms, _idle);
     taste(&mut cc, &mut cm, KeyEvent::Rotary1Right);
-    assert!(matches!(cm.config.overlay1_display, Overlay1Display::Editor(_)));
+    assert!(matches!(
+        cm.config.overlay1_display,
+        Overlay1Display::Editor(_)
+    ));
     lauf(&mut cc, &mut cm, &mut ms, 6000);
     assert!(cm.config.overlay1_display == Overlay1Display::None);
 }
@@ -275,14 +318,20 @@ fn oeffne(cm: &mut CoreModel, cc: &mut CoreController, e: Editable) {
         taste(cc, cm, KeyEvent::Rotary2Right);
     }
     taste(cc, cm, KeyEvent::BtnEnc);
-    assert!(cm.control.editor.active && cm.control.editor.target == e, "Editor nicht offen");
+    assert!(
+        cm.control.editor.active && cm.control.editor.target == e,
+        "Editor nicht offen"
+    );
 }
 #[test]
 fn f26_config_reset_vorauswahl_ist_do_not_change() {
     umgebung!(cm, cc, ms, idle);
     loeschungen(&mut idle);
     oeffne(&mut cm, &mut cc, Editable::ResetConfig);
-    assert_eq!(cm.control.editor.get_value_line(&cm).as_str(), "Do not change");
+    assert_eq!(
+        cm.control.editor.get_value_line(&cm).as_str(),
+        "Do not change"
+    );
     taste(&mut cc, &mut cm, KeyEvent::BtnEnc);
     lauf(&mut cc, &mut cm, &mut ms, 500);
     let l = loeschungen(&mut idle);
@@ -294,24 +343,36 @@ fn f26_config_reset_drehen_und_enter_loest_aus() {
     loeschungen(&mut idle);
     oeffne(&mut cm, &mut cc, Editable::ResetConfig);
     taste(&mut cc, &mut cm, KeyEvent::Rotary2Right);
-    assert_eq!(cm.control.editor.get_value_line(&cm).as_str(), "Default Config");
+    assert_eq!(
+        cm.control.editor.get_value_line(&cm).as_str(),
+        "Default Config"
+    );
     taste(&mut cc, &mut cm, KeyEvent::BtnEnc);
     lauf(&mut cc, &mut cm, &mut ms, 500);
     let l = loeschungen(&mut idle);
-    assert!(l.len() == 1 && l[0].starts_with("ClearEepromItems("), "{l:?}");
+    assert!(
+        l.len() == 1 && l[0].starts_with("ClearEepromItems("),
+        "{l:?}"
+    );
 }
 #[test]
 fn f26_factory_reset_nach_timeout_nicht_vorgemerkt() {
     umgebung!(cm, cc, ms, idle);
     loeschungen(&mut idle);
     oeffne(&mut cm, &mut cc, Editable::FactoryReset);
-    assert_eq!(cm.control.editor.get_value_line(&cm).as_str(), "Do not change");
+    assert_eq!(
+        cm.control.editor.get_value_line(&cm).as_str(),
+        "Do not change"
+    );
     taste(&mut cc, &mut cm, KeyEvent::Rotary2Right);
     assert_eq!(cm.control.editor.get_value_line(&cm).as_str(), "Delete all");
     lauf(&mut cc, &mut cm, &mut ms, 5000);
     assert!(!cm.control.editor.active);
     oeffne(&mut cm, &mut cc, Editable::FactoryReset);
-    assert_eq!(cm.control.editor.get_value_line(&cm).as_str(), "Do not change");
+    assert_eq!(
+        cm.control.editor.get_value_line(&cm).as_str(),
+        "Do not change"
+    );
     taste(&mut cc, &mut cm, KeyEvent::BtnEnc);
     lauf(&mut cc, &mut cm, &mut ms, 500);
     assert!(loeschungen(&mut idle).is_empty());
@@ -356,7 +417,11 @@ fn f27_mccready_von_aussen_wird_uebernommen() {
     assert!(cm.control.editor.target == Editable::McCready);
     cm.config.mc_cready = 3.0.m_s();
     taste(&mut cc, &mut cm, KeyEvent::BtnEnc);
-    assert!((cm.config.mc_cready.to_m_s() - 3.0).abs() < 0.01, "{}", cm.config.mc_cready.to_m_s());
+    assert!(
+        (cm.config.mc_cready.to_m_s() - 3.0).abs() < 0.01,
+        "{}",
+        cm.config.mc_cready.to_m_s()
+    );
 }
 
 // ---------- 28: Tasten nur auf oberste Ebene ----------
@@ -387,6 +452,12 @@ fn f28_esc_schliesst_nur_den_editor() {
     taste(&mut cc, &mut cm, KeyEvent::BtnEsc);
     lauf(&mut cc, &mut cm, &mut ms, 300);
     assert!(!cm.control.editor.active, "Editor noch offen");
-    assert_eq!(cm.control.menu_control.menu.name, "Units", "Menü gewechselt");
-    assert!(matches!(cm.config.overlay1_display, Overlay1Display::Menu(_)));
+    assert_eq!(
+        cm.control.menu_control.menu.name, "Units",
+        "Menü gewechselt"
+    );
+    assert!(matches!(
+        cm.config.overlay1_display,
+        Overlay1Display::Menu(_)
+    ));
 }

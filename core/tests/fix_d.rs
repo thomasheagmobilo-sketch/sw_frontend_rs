@@ -3,7 +3,10 @@
 use corelib::*;
 
 fn ls3() -> GliderData {
-    let mut b = *polar_store::POLARS.iter().find(|p| p.name == "LS-3 WL").unwrap();
+    let mut b = *polar_store::POLARS
+        .iter()
+        .find(|p| p.name == "LS-3 WL")
+        .unwrap();
     b.empty_mass = 306.0; // mit 90 kg Pilot = Bezugsmasse 396 kg
     GliderData::from_basic_glider_data(b)
 }
@@ -37,7 +40,12 @@ fn f18_netto_plus_stetig_am_besten_gleiten_mit_muecken() {
             "Mücken {bugs}: Netto Plus springt von {unten:.3} auf {oben:.3}"
         );
         // oberhalb der Grenze weitgehend unabhaengig von der Geschwindigkeit (Handbuch)
-        assert!((z(120.0) - z(180.0)).abs() < 0.01, "Mücken {bugs}: {} / {}", z(120.0), z(180.0));
+        assert!(
+            (z(120.0) - z(180.0)).abs() < 0.01,
+            "Mücken {bugs}: {} / {}",
+            z(120.0),
+            z(180.0)
+        );
     }
 }
 
@@ -95,7 +103,11 @@ fn f19_sollfahrt_in_der_hoehe_bleibt_bei_vne_als_tas() {
     let vne = hoechstfahrt_ias_kmh(&gd);
     for rho in [1.0f32, 0.9, 0.8] {
         let s = polar(&gd, rho).speed_to_fly((-10.0).m_s(), 0.0.m_s());
-        assert!(s.tas().to_km_h() <= vne + 0.01, "rho {rho}: TAS {}", s.tas().to_km_h());
+        assert!(
+            s.tas().to_km_h() <= vne + 0.01,
+            "rho {rho}: TAS {}",
+            s.tas().to_km_h()
+        );
     }
 }
 
@@ -107,7 +119,10 @@ fn f19_eigensinken_friert_in_der_hoehe_nicht_ein() {
     let r = (1.225f32 / rho).sqrt();
     let p = polar(&gd, rho);
     let ias = |k: f32| AirSpeed::new(k / 3.6, k / 3.6 * r);
-    let (a, b) = (p.sink_rate(ias(235.0)).to_m_s(), p.sink_rate(ias(245.0)).to_m_s());
+    let (a, b) = (
+        p.sink_rate(ias(235.0)).to_m_s(),
+        p.sink_rate(ias(245.0)).to_m_s(),
+    );
     assert!(b < a - 0.01, "Sinken bei IAS 235: {a}, bei 245: {b}");
 }
 
@@ -117,7 +132,13 @@ mod best_climb_luecke {
     use corelib::best_climb::*;
 
     fn msg(confidence: f32, counter: u8) -> ThermalMsg {
-        ThermalMsg { valid: true, circling: true, confidence, counter, ..Default::default() }
+        ThermalMsg {
+            valid: true,
+            circling: true,
+            confidence,
+            counter,
+            ..Default::default()
+        }
     }
 
     /// Nach einer Sensorlücke gilt wieder die Einschaltschwelle, wie beim Kaltstart.
@@ -166,7 +187,10 @@ mod best_climb_luecke {
             r.receive(msg(0.9, 5), 100);
             assert!(r.is_stale(200));
             r.receive(msg(0.9, c), 200);
-            assert!(!r.is_stale(200), "Zähler {c}: erster frischer Frame gilt als stumm");
+            assert!(
+                !r.is_stale(200),
+                "Zähler {c}: erster frischer Frame gilt als stumm"
+            );
             assert!(!r.is_stale(210));
         }
     }

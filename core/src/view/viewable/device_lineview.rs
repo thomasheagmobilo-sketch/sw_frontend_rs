@@ -342,7 +342,7 @@ impl DeviceLineView {
                     "{:.0}°",
                     no_minus_zero(cm.sensor.nick_angle.to_degrees(), 0)
                 )
-                    .unwrap_or_default(),
+                .unwrap_or_default(),
             },
             DeviceLineView::Pressure => LineInfo {
                 name: "Pressure: ",
@@ -355,7 +355,7 @@ impl DeviceLineView {
                     "{:.1} °",
                     no_minus_zero(cm.sensor.slip_angle.to_degrees(), 1)
                 )
-                    .unwrap_or_default(),
+                .unwrap_or_default(),
             },
             DeviceLineView::TurnRate => LineInfo {
                 name: "Turn Rate: ",
@@ -364,7 +364,7 @@ impl DeviceLineView {
                     "{:.0} °/s",
                     no_minus_zero(cm.sensor.turn_rate.to_deg_s(), 0)
                 )
-                    .unwrap_or_default(),
+                .unwrap_or_default(),
             },
             DeviceLineView::HorizonAvailable => LineInfo {
                 name: "Hor Avail: ",

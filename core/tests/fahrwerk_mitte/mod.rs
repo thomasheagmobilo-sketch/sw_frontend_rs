@@ -16,8 +16,11 @@ fn alarm<const W: usize, const H: usize>(device: &'static DeviceConst, ticks: u3
     let mut cc = CoreController::new(&mut cm, p_idle, c_pers, p_tx);
     cc.gear_alarm_control.set_gear_pin_function(1.into());
     cc.gear_alarm_control.set_airbrakes_pin_function(1.into());
-    cc.gear_alarm_control.set_gear_pin_state(&mut cm, PinState::Low);
-    assert!(cc.gear_alarm_control.set_airbrakes_pin_state(&mut cm, PinState::Low));
+    cc.gear_alarm_control
+        .set_gear_pin_state(&mut cm, PinState::Low);
+    assert!(cc
+        .gear_alarm_control
+        .set_airbrakes_pin_state(&mut cm, PinState::Low));
     draw_on::<W, H>(&mut cm).px
 }
 
@@ -32,7 +35,11 @@ pub fn check<const W: usize, const H: usize>(device: &'static DeviceConst, tag: 
     let g = bb(&|i| both[i] != text[i]);
     let w = device
         .big_font
-        .get_rendered_dimensions("Landing Gear", Point::zero(), u8g2_fonts::types::VerticalPosition::Center)
+        .get_rendered_dimensions(
+            "Landing Gear",
+            Point::zero(),
+            u8g2_fonts::types::VerticalPosition::Center,
+        )
         .unwrap()
         .bounding_box
         .unwrap()

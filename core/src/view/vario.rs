@@ -193,11 +193,8 @@ impl Vario {
 
                     // draw scal arc (not without vario data)
                     if cm.control.vario_valid {
-                        let stf = num::clamp(
-                            -cm.calculated.speed_to_fly_dif.to_km_h() / 10.0,
-                            -5.0,
-                            5.0,
-                        );
+                        let stf =
+                            num::clamp(-cm.calculated.speed_to_fly_dif.to_km_h() / 10.0, -5.0, 5.0);
                         let angle_sweep = (sizes.scale_factor * stf).deg();
                         let col = cm.palette().vario.stf_arc;
                         Arc::with_center(

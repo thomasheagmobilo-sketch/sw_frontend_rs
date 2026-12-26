@@ -1,6 +1,6 @@
 use crate::{
-    model::DataSource, no_minus_zero, tformat, Colors, CoreError, CoreModel, DrawImage, FloatToSpeed, Image,
-    Palette,
+    model::DataSource, no_minus_zero, tformat, Colors, CoreError, CoreModel, DrawImage,
+    FloatToSpeed, Image, Palette,
 };
 use embedded_graphics::{draw_target::DrawTarget, geometry::Point};
 use num_enum::FromPrimitive;

@@ -5,8 +5,12 @@ use heapless::spsc::Queue;
 mod seiten;
 use seiten::{circling_model_of, draw_on};
 
-pub const SW_VERSION: SwVersion = SwVersion { version: [0, 4, 1, 1] };
-pub const HW_VERSION: HwVersion = HwVersion { version: [1, 0, 0, 0] };
+pub const SW_VERSION: SwVersion = SwVersion {
+    version: [0, 4, 1, 1],
+};
+pub const HW_VERSION: HwVersion = HwVersion {
+    version: [1, 0, 0, 0],
+};
 
 #[allow(dead_code, unused_imports)]
 #[rustfmt::skip]
@@ -136,12 +140,18 @@ fn nmea_sentences(cm: &mut CoreModel) -> String {
 #[test]
 fn f30_nmea_sendet_keine_unsinnigen_lagewinkel() {
     let mut cm = circling_model_of(&dev_v2::DEVICE_CONST);
-    assert!(nmea_sentences(&mut cm).contains("$PLARA"), "Kontrolle: gültige Lage wird gesendet");
+    assert!(
+        nmea_sentences(&mut cm).contains("$PLARA"),
+        "Kontrolle: gültige Lage wird gesendet"
+    );
     for frames in [vec![(0u16, 1e30f32, 0.3f32)], vec![(1, 1e30, 0.1)]] {
         let mut cm = circling_model_of(&dev_v2::DEVICE_CONST);
         feed(&mut cm, &frames);
         let out = nmea_sentences(&mut cm);
-        assert!(!out.contains("PLARA") && !out.contains("NaN"), "{frames:?}: {out}");
+        assert!(
+            !out.contains("PLARA") && !out.contains("NaN"),
+            "{frames:?}: {out}"
+        );
     }
 }
 
@@ -186,11 +196,15 @@ fn werte(td: &mut thermal_data::ThermalData, cm: &CoreModel) -> Vec<f32> {
 }
 
 fn beste(td: &mut thermal_data::ThermalData, cm: &CoreModel) -> Vec<usize> {
-    (0..24).filter(|i| td.get_dotted_item(*i, cm).0 == cm.palette().vario.therm_ass_best).collect()
+    (0..24)
+        .filter(|i| td.get_dotted_item(*i, cm).0 == cm.palette().vario.therm_ass_best)
+        .collect()
 }
 
 fn schlechteste(td: &mut thermal_data::ThermalData, cm: &CoreModel) -> Vec<usize> {
-    (0..24).filter(|i| td.get_dotted_item(*i, cm).0 == cm.palette().vario.therm_ass_worst).collect()
+    (0..24)
+        .filter(|i| td.get_dotted_item(*i, cm).0 == cm.palette().vario.therm_ass_worst)
+        .collect()
 }
 
 /// Alte Werte des letzten Barts stehen im neuen nicht mehr, auch wenn der Modus stets Vario war.
@@ -237,7 +251,10 @@ fn f31_ungemessene_sektoren_zaehlen_nicht_fuer_beste_und_schlechteste() {
     }
     td.prepare();
     assert!(beste(&mut td, &cm) == vec![9]);
-    assert!(schlechteste(&mut td, &cm) == vec![3], "ungemessener Sektor 0 darf nicht schlechtester sein");
+    assert!(
+        schlechteste(&mut td, &cm) == vec![3],
+        "ungemessener Sektor 0 darf nicht schlechtester sein"
+    );
 }
 
 /// Ein Wechsel der Kreisrichtung beginnt ein neues Bild.
@@ -324,10 +341,34 @@ fn f32_hilfsfunktion() {
 #[test]
 fn f32_einheiten_zeigen_kein_minus_null() {
     let cm = circling_model_of(&dev_v2::DEVICE_CONST);
-    assert_eq!(cm.config.unit_horizontal_speed.value_str((-0.4).km_h()).as_str(), "0");
-    assert_eq!(cm.config.unit_vertical_speed.value_str((-0.04).m_s()).as_str(), "0.0");
-    assert_eq!(cm.config.unit_vertical_speed.value_str((-0.4).m_s()).as_str(), "-0.4");
-    assert_eq!(cm.config.unit_horizontal_speed.value_str((-3.0).km_h()).as_str(), "-3");
+    assert_eq!(
+        cm.config
+            .unit_horizontal_speed
+            .value_str((-0.4).km_h())
+            .as_str(),
+        "0"
+    );
+    assert_eq!(
+        cm.config
+            .unit_vertical_speed
+            .value_str((-0.04).m_s())
+            .as_str(),
+        "0.0"
+    );
+    assert_eq!(
+        cm.config
+            .unit_vertical_speed
+            .value_str((-0.4).m_s())
+            .as_str(),
+        "-0.4"
+    );
+    assert_eq!(
+        cm.config
+            .unit_horizontal_speed
+            .value_str((-3.0).km_h())
+            .as_str(),
+        "-3"
+    );
 }
 
 /// Drift, Nick und Schiebewinkel um null: dasselbe Bild wie bei genau null (kein "-0°").
@@ -346,8 +387,14 @@ fn f32_winkelzeilen_zeigen_kein_minus_null() {
     b.sensor.gps_track = 100.0_f32.deg();
     b.sensor.slip_angle = (-0.3_f32).deg();
     b.sensor.euler_pitch = (-0.3_f32).deg();
-    assert!(info_px(&mut b, LineView::DriftAngle, LineView::SlipAngle) == ref_px, "Drift/Schieben zeigt -0");
-    assert!(info_px(&mut b, LineView::PitchAngle, LineView::SlipAngle) == ref_pitch, "Nick zeigt -0");
+    assert!(
+        info_px(&mut b, LineView::DriftAngle, LineView::SlipAngle) == ref_px,
+        "Drift/Schieben zeigt -0"
+    );
+    assert!(
+        info_px(&mut b, LineView::PitchAngle, LineView::SlipAngle) == ref_pitch,
+        "Nick zeigt -0"
+    );
 }
 
 /// Ohne gültigen Kurs zeigen Windpfeile (Geradeausflug) und Zentrierhilfen nichts an, statt in eine
@@ -374,16 +421,29 @@ fn f30_ohne_kurs_keine_pfeile_und_keine_zentrierhilfe() {
         (FlyMode::Circling, ThermalAssistant2),
     ] {
         let ohne = bild(mode, view, f32::NAN);
-        assert!(bild(mode, view, 10.0) != ohne, "Kontrolle {}: mit Kurs wird gezeichnet", view.name());
+        assert!(
+            bild(mode, view, 10.0) != ohne,
+            "Kontrolle {}: mit Kurs wird gezeichnet",
+            view.name()
+        );
         // Flugzeugsymbol darf bleiben, deshalb Vergleich mit zwei verschiedenen ungültigen Werten
         // und mit der leeren Mitte
-        assert!(ohne == bild(mode, view, 1e30), "{}: hängt vom ungültigen Kurs ab", view.name());
+        assert!(
+            ohne == bild(mode, view, 1e30),
+            "{}: hängt vom ungültigen Kurs ab",
+            view.name()
+        );
         if mode == FlyMode::Circling {
-            assert!(ohne == bild(mode, None, 10.0), "{}: Mitte nicht leer", view.name());
+            assert!(
+                ohne == bild(mode, None, 10.0),
+                "{}: Mitte nicht leer",
+                view.name()
+            );
         }
     }
     assert!(
-        bild(FlyMode::Circling, SingleArrowCircling, f32::NAN) == bild(FlyMode::Circling, SingleArrowCircling, 10.0),
+        bild(FlyMode::Circling, SingleArrowCircling, f32::NAN)
+            == bild(FlyMode::Circling, SingleArrowCircling, 10.0),
         "Nordausgerichteter Windpfeil im Kreisflug hängt nicht vom Kurs ab"
     );
 }

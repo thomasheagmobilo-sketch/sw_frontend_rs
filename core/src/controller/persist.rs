@@ -456,7 +456,13 @@ pub fn persist_set(
         && cm.glider_data.water_ballast.to_kg() > cm.glider_data.basic_glider_data.max_ballast
     {
         let ballast = cm.glider_data.water_ballast;
-        persist_set(cc, cm, Variant::Mass(ballast), PersistenceId::WaterBallast, echo);
+        persist_set(
+            cc,
+            cm,
+            Variant::Mass(ballast),
+            PersistenceId::WaterBallast,
+            echo,
+        );
     }
 
     // prepare data for NMEA interface
