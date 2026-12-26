@@ -150,12 +150,23 @@ pub fn key_action(key_event: &mut KeyEvent, cm: &mut CoreModel, cc: &mut CoreCon
                 close_menu_display(cm, cc); // close also menu and return to standard display
                 *key_event = KeyEvent::NoEvent;
             }
+            KeyEvent::BtnEsc => {
+                // Esc schließt nur den Editor, das Menü darunter bleibt unverändert
+                let _ = cc.scheduler.stop(Timer::CloseEditFrame, true);
+                *key_event = KeyEvent::NoEvent;
+            }
             _ => cc
                 .scheduler
                 .after(crate::Timer::CloseEditFrame, SECTION_EDITOR_TIMEOUT.secs()),
         }
 
         let target = cm.control.editor.target;
+
+        // Wert hat sich von außen geändert (Ablassen, Fernbedienung, NMEA): neu lesen,
+        // sonst wird der alte Wert zurückgeschrieben
+        if matches!(target, Editable::WaterBallast | Editable::McCready) {
+            refresh_content(target, cm, cc);
+        }
 
         // change volume and mc cready independently of the selection
         match target {
@@ -236,8 +247,23 @@ pub fn key_action(key_event: &mut KeyEvent, cm: &mut CoreModel, cc: &mut CoreCon
     }
 }
 
+/// Liest den Wert neu, wenn er sich seit dem letzten Tastendruck wirklich geändert hat.
+fn refresh_content(target: Editable, cm: &mut CoreModel, cc: &mut CoreController) {
+    if let (Content::F32(Some(old)), Params::F32(params)) =
+        (cm.control.editor.content, cm.control.editor.params)
+    {
+        if let Content::F32(Some(new)) = target.content(cm, cc) {
+            // kleine Rundungsunterschiede (Einheitenumrechnung) ignorieren
+            if (new - old).abs() > params.small_inc * 0.01 {
+                cm.control.editor.content = Content::F32(Some(new));
+            }
+        }
+    }
+}
+
 pub fn activate_editable(editable: Editable, cm: &mut CoreModel, cc: &mut CoreController) {
     cm.control.editor.target = editable;
+    cm.control.reset_config = 0; // Reset-Editoren beginnen immer bei "Do not change"
     cm.control.editor.params = editable.params(cm);
     cm.control.editor.content = editable.content(cm, cc);
     cm.control.editor.enter_pushed = false;
@@ -266,9 +292,16 @@ pub fn activate_editable(editable: Editable, cm: &mut CoreModel, cc: &mut CoreCo
 pub fn close_edit_frame(cm: &mut CoreModel, _cc: &mut CoreController) {
     // Close Editor if open
     cm.control.editor.active = false;
+    // nach Zeitablauf oder Abbruch ist nichts für einen Reset vorgemerkt
+    cm.control.reset_config = 0;
+    // nur das eigene Overlay schließen (Update-Anzeige, Fahrwerkwarnung bleiben stehen)
     match cm.config.overlay2_display {
         Overlay2Display::Editor(_) => cm.config.overlay2_display = Overlay2Display::None,
-        _ => cm.config.overlay1_display = Overlay1Display::None,
+        _ => {
+            if let Overlay1Display::Editor(_) = cm.config.overlay1_display {
+                cm.config.overlay1_display = Overlay1Display::None;
+            }
+        }
     }
 }
 

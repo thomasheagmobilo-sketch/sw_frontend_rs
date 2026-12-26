@@ -17,7 +17,7 @@ mod editor;
 pub use editor::{close_edit_frame, Editor};
 
 mod menu;
-pub use menu::{close_menu_display, MenuControl};
+pub use menu::{close_menu_display, close_menu_timeout, MenuControl};
 
 mod fw_update;
 pub use fw_update::MAX_FW_IMAGE_SIZE;
@@ -131,7 +131,7 @@ impl CoreController {
             Tim::new(nmea_cyclic_200ms),
             Tim::new(store_persistence_ids),
             Tim::new(close_edit_frame),
-            Tim::new(close_menu_display),
+            Tim::new(close_menu_timeout),
         ]);
         scheduler.every(Timer::Ticker1Hz, 1.secs());
         scheduler.every(Timer::NmeaFast, 200.millis());
@@ -371,7 +371,12 @@ impl CoreController {
             key_event = KeyEvent::NoEvent;
         }
         fw_update::key_action(&mut key_event, cm, self);
+        // ist ein Editor offen, wirken Tasten nur auf ihn (nicht auf Menü oder Anzeige darunter)
+        let editor_open = cm.control.editor.active;
         editor::key_action(&mut key_event, cm, self);
+        if editor_open {
+            key_event = KeyEvent::NoEvent;
+        }
         menu::key_action(&mut key_event, cm, self);
         device_info::key_action(&mut key_event, cm, self);
     }

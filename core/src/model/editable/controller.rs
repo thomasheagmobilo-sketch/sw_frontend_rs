@@ -339,8 +339,9 @@ impl EditableFuncs for ResetConfig {
     }
 
     fn content(cm: &mut CoreModel, _cc: &mut CoreController) -> Content {
+        // 3 = "Default Config" gewählt, sonst "Do not change" (Vorauswahl beim Öffnen)
         let s = match cm.control.reset_config {
-            0 => DEFAULT_CONFIG,
+            3 => DEFAULT_CONFIG,
             _ => DO_NOT_CHANGE,
         };
         Content::Enum(TString::<16>::from_str(s))
@@ -348,18 +349,17 @@ impl EditableFuncs for ResetConfig {
 
     fn params(_cm: &CoreModel) -> Params {
         Params::Enum(EnumParams {
-            variants: [DEFAULT_CONFIG, DO_NOT_CHANGE, "", "", ""],
+            variants: [DO_NOT_CHANGE, DEFAULT_CONFIG, "", "", ""],
         })
     }
 
     fn set_content(cm: &mut CoreModel, cc: &mut CoreController, content: Content) {
         if let Content::Enum(val) = content {
             cm.control.reset_config = match val.as_str() {
-                DEFAULT_CONFIG => 0,
-                FACTORY_RESET => 1,
-                _ => 2,
+                DEFAULT_CONFIG => 3,
+                _ => 0,
             };
-            if cm.control.editor.enter_pushed && cm.control.reset_config == 0 {
+            if cm.control.editor.enter_pushed && cm.control.reset_config == 3 {
                 persist::delete_config(cm, cc)
             }
         }

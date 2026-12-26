@@ -163,15 +163,22 @@ impl CoreController {
 
     fn nmea_gprmc(&mut self, cm: &mut CoreModel) -> &[u8] {
         self.nmea_buffer.tx.reset();
+        // ohne Position: Status V (ungültig) und Modus N (keine Daten), passend zu GGA-Qualität 0
+        let (status, mode) = match cm.sensor.gps_state {
+            GpsState::PosAvail | GpsState::HeadingAvail => ("A", "A"),
+            _ => ("V", "N"),
+        };
         let _ = uwrite!(
             self.nmea_buffer.tx,
-            "$GPRMC,{:n},A,{:n},{:n},{:.1},{:.1},{:n},,,A",
+            "$GPRMC,{:n},{},{:n},{:n},{:.1},{:.1},{:n},,,{}",
             cm.sensor.gps_date_time.time(),
+            status,
             cm.sensor.gps_lat,
             cm.sensor.gps_lon,
             cm.sensor.gps_ground_speed.to_kt(),
             cm.sensor.gps_track.to_degrees(),
             cm.sensor.gps_date_time.date(),
+            mode,
         );
         self.nmea_buffer.tx.finish()
     }

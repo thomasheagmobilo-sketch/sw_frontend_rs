@@ -38,6 +38,10 @@ impl ParseSlice for i32 {
         } else {
             (false, slice)
         };
+        // nach dem Vorzeichen muss mindestens eine Ziffer folgen
+        if slice.is_empty() {
+            return Err(CoreError::ParseError);
+        }
 
         let mut u: i32 = 0;
         for c in slice {
@@ -75,6 +79,7 @@ impl ParseSlice for f32 {
         let mut before_comma = 0i32;
         let mut first_part = true;
         let mut u = 0i32;
+        let mut digits = 0u32;
 
         for c in slice {
             match c {
@@ -89,6 +94,7 @@ impl ParseSlice for f32 {
                         return Err(CoreError::ParseError);
                     }
                     u = u * 10 + add;
+                    digits += 1;
 
                     if first_part {
                         before_comma = u;
@@ -98,11 +104,20 @@ impl ParseSlice for f32 {
                     }
                 }
                 b'.' => {
+                    // nur ein Dezimalpunkt erlaubt
+                    if !first_part {
+                        return Err(CoreError::ParseError);
+                    }
                     first_part = false;
                     u = 0
                 }
                 _ => return Err(CoreError::ParseError),
             }
+        }
+
+        // mindestens eine Ziffer (verwirft "-", "." und "-.")
+        if digits == 0 {
+            return Err(CoreError::ParseError);
         }
 
         let r = before_comma as f32 + divident as f32 / divisor as f32;

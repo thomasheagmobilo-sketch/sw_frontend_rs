@@ -122,3 +122,12 @@ pub fn close_menu_display(cm: &mut CoreModel, cc: &mut CoreController) {
     cm.control.menu_control.menu = &ROOT;
     let _ = cc.scheduler.stop(Timer::CloseMenu, false);
 }
+
+/// Timer-Ende: nur das eigene Menü schließen, andere Anzeigen (Update, Warnung) bleiben.
+pub fn close_menu_timeout(cm: &mut CoreModel, cc: &mut CoreController) {
+    if let Overlay1Display::Menu(_) = cm.config.overlay1_display {
+        close_menu_display(cm, cc);
+    } else {
+        cm.control.menu_control.menu = &ROOT;
+    }
+}

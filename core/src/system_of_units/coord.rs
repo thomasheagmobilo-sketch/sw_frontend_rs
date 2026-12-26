@@ -61,6 +61,30 @@ impl F64ToCoord for f64 {
     }
 }
 
+/// NMEA-Koordinate mit festen Stellen (Breite ddmm.mmmmm, Länge dddmm.mmmmm, führende Nullen),
+/// danach die Himmelsrichtung.
+/// Gerundet wird einmal in ganzen 1e-5-Minuten, damit der Übertrag auf die Grade stimmt
+/// (59,999995 Minuten ergeben 1 Grad und 00,00000 Minuten, nie 60,00000).
+fn nmea_coord(degs: f64, deg_width: usize, pos: u8, neg: u8) -> Convert<15> {
+    let (degs, sign) = if degs.is_sign_positive() {
+        (degs, pos)
+    } else {
+        (-degs, neg)
+    };
+    // eine f64-Multiplikation, der Rest ist Ganzzahlrechnung (NaN ergibt 0)
+    let n = (degs * 6_000_000.0 + 0.5) as u64;
+    let deg = (n / 6_000_000) as u32;
+    let rest = (n % 6_000_000) as u32;
+    let mut conv = Convert::<15>::new(b'0');
+    conv.write_u8(sign).ok();
+    conv.write_u8(b',').ok();
+    conv.u32_pad(rest % 100_000, 5).ok();
+    conv.write_u8(b'.').ok();
+    conv.u32_pad(rest / 100_000, 2).ok();
+    conv.u32_pad(deg, deg_width).ok();
+    conv
+}
+
 #[derive(Clone, Copy)]
 pub struct Latitude(pub Coord);
 
@@ -78,18 +102,7 @@ impl uDisplayFormatted for Latitude {
         W: uWrite + ?Sized,
     {
         if cmd == 'n' {
-            let degs = self.0.to_deg();
-            let (degs, sign) = if degs.is_sign_positive() {
-                (degs, b'N')
-            } else {
-                (-degs, b'S')
-            };
-            let mins = degs.fract() * 60.0;
-            let mut conv = Convert::<15>::new(b'0');
-            conv.write_u8(sign).ok();
-            conv.write_u8(b',').ok();
-            conv.f64_pad(mins, 8, 5).ok();
-            conv.u32(degs as u32).ok();
+            let conv = nmea_coord(self.0.to_deg(), 2, b'N', b'S');
             fmt.write_str(conv.as_str())
         } else {
             fmt.write_str("FormatError")
@@ -113,18 +126,7 @@ impl uDisplayFormatted for Longitude {
         W: uWrite + ?Sized,
     {
         if cmd == 'n' {
-            let degs = self.0.to_deg();
-            let (degs, sign) = if degs.is_sign_positive() {
-                (degs, b'E')
-            } else {
-                (-degs, b'W')
-            };
-            let mins = degs.fract() * 60.0;
-            let mut conv = Convert::<15>::new(b'0');
-            conv.write_u8(sign).ok();
-            conv.write_u8(b',').ok();
-            conv.f64_pad(mins, 8, 5).ok();
-            conv.u32(degs as u32).ok();
+            let conv = nmea_coord(self.0.to_deg(), 3, b'E', b'W');
             fmt.write_str(conv.as_str())
         } else {
             fmt.write_str("FormatError")

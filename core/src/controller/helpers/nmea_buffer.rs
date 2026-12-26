@@ -57,6 +57,13 @@ impl RxBuffer {
     }
 
     pub fn recv_u8(&mut self, b: u8) -> bool {
+        // '$' beginnt immer einen neuen Satz, auch mitten in einem abgebrochenen
+        if b == b'$' {
+            self.state = RxState::ReceiveData;
+            self.buf[0] = b;
+            self.idx = 1;
+            return false;
+        }
         match self.state {
             RxState::WaitForStart => {
                 if b == b'$' {
@@ -139,7 +146,8 @@ impl RxBuffer {
 }
 
 pub struct TxBuffer {
-    buf: [u8; 82],
+    // 100 statt 82 Byte: GPGGA mit festen Koordinatenstellen kann länger als 82 Zeichen werden
+    buf: [u8; 100],
     idx: usize,
 }
 
@@ -152,7 +160,7 @@ impl Default for TxBuffer {
 impl TxBuffer {
     pub const fn new() -> Self {
         TxBuffer {
-            buf: [0; 82],
+            buf: [0; 100],
             idx: 0,
         }
     }
