@@ -21,6 +21,16 @@ use crate::flight_physics::best_climb::ThermalMsg;
 
 impl CoreController {
     pub fn read_can_frame(&mut self, cm: &mut CoreModel, frame: &Frame) {
+        // Remote transmission requests carry no data
+        let rtr = match frame {
+            Frame::Generic(f) => f.can_frame.is_rtr(),
+            Frame::Specific(f) => f.can_frame.is_rtr(),
+            Frame::Legacy(f) => f.is_rtr(),
+            Frame::IsMaster(_) => false,
+        };
+        if rtr {
+            return;
+        }
         match frame {
             Frame::Generic(generic_frame) => self.can_frame_read_generic(cm, generic_frame),
             Frame::Specific(specific_frame) => self.can_frame_read_specific(cm, specific_frame),
@@ -72,6 +82,9 @@ impl CoreController {
     ) {
         match config_id {
             CanConfigId::Volume => {
+                if frame.dlc() < 3 {
+                    return;
+                }
                 let val = frame.read_u8(2) as i8;
                 persist::persist_set(
                     self,
@@ -164,6 +177,9 @@ impl CoreController {
                 }
             }
             CanConfigId::VarioMode => {
+                if frame.dlc() < 3 {
+                    return;
+                }
                 let vario_mode = VarioMode::from(frame.read_u8(2));
                 set_vario_mode(cm, self, vario_mode, VarioModeControl::Can);
             }

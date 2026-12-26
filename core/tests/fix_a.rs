@@ -277,3 +277,58 @@ fn f2_slave_endet_im_kreisflug() {
     let (ticks, av2) = slave(0.3);
     assert!(ticks == 0 && av2 < -2.5, "ticks={ticks} av2={av2}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Fund 3: zu kurze CAN-Rahmen und RTR-Rahmen dürfen keine Einstellung verstellen
+// ---------------------------------------------------------------------------------------------
+
+/// SetSysSetting-Rahmen (generic id 2) mit den angegebenen Nutzbytes
+fn sys(id: u16, wert: &[u8]) -> Frame {
+    let mut d = id.to_le_bytes().to_vec();
+    d.extend_from_slice(wert);
+    Frame::generic(CanFrame::from_slice(0x402, &d), 2)
+}
+
+#[test]
+fn f3_kurzer_frame_setzt_mc_nicht_auf_null() {
+    let mut r = R::new();
+    r.can(sys(1, &[0, 0, 0xcd, 0xcc, 0x0c, 0x40])); // 2,2 m/s
+    let vorher = r.cm.config.mc_cready.to_m_s();
+    assert!((vorher - 2.2).abs() < 0.01, "Probe: MC gesetzt, ist {vorher}");
+    r.can(sys(1, &[])); // nur 2 Byte: Kennung ohne Wert
+    assert_eq!(r.cm.config.mc_cready.to_m_s(), vorher, "2-Byte-Frame hat MC verstellt");
+}
+
+#[test]
+fn f3_kurzer_frame_laesst_lautstaerke_und_varioart_in_ruhe() {
+    let mut r = R::new();
+    r.can(sys(0, &[20, 0, 0, 0, 0, 0]));
+    assert_eq!(r.cm.config.volume, 20, "Probe: Lautstärke gesetzt");
+    r.can(sys(0, &[])); // 2 Byte: Wert fehlt
+    assert_eq!(r.cm.config.volume, 20, "Lautstärke durch leeren Frame verstellt");
+    r.cm.control.vario_mode_control = 3u8.into(); // VarioModeControl::Can
+    r.can(sys(9, &[1])); // VarioMode = Sollfahrt
+    assert!(r.cm.control.vario_mode == VarioMode::SpeedToFly, "Probe: Vario-Art gesetzt");
+    r.can(sys(9, &[])); // VarioMode ohne Wert
+    assert!(
+        r.cm.control.vario_mode == VarioMode::SpeedToFly,
+        "Vario-Art durch leeren Frame verstellt"
+    );
+}
+
+#[test]
+fn f3_rtr_setzt_lautstaerke_nicht_auf_null() {
+    let mut r = R::new();
+    r.can(sys(0, &[20, 0, 0, 0, 0, 0]));
+    assert_eq!(r.cm.config.volume, 20);
+    r.can(Frame::generic(CanFrame::remote_trans_rq(0x402, 8), 2));
+    assert_eq!(r.cm.config.volume, 20, "RTR hat die Lautstärke verstellt");
+}
+
+/// Gültige kurze Rahmen (3 Byte für Lautstärke) gehen nicht verloren.
+#[test]
+fn f3_gueltiger_kurzer_frame_wird_uebernommen() {
+    let mut r = R::new();
+    r.can(sys(0, &[17]));
+    assert_eq!(r.cm.config.volume, 17, "gültiger 3-Byte-Frame verworfen");
+}

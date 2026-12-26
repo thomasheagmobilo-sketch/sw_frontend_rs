@@ -212,6 +212,10 @@ impl CanFrame {
     }
 
     pub fn read_opt_f32(&self, idx: usize) -> Option<f32> {
+        // Frame shorter than the field: the bytes would be stale buffer content
+        if idx + 4 > self.len as usize {
+            return None;
+        }
         let value = LE::read_f32(&self.data[idx..idx + 4]);
         if value.is_normal() || value == 0.00 {
             Some(value)
