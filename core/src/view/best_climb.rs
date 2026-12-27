@@ -206,13 +206,12 @@ pub fn shade(tone: Tone, coverage: f32) -> Option<Colors> {
         }
     };
     let c = coverage * gain;
-    let mut color = None;
-    for (min, col) in table {
-        if c >= *min {
-            color = Some(*col);
-        }
-    }
-    color
+    // Die Stufen steigen an: von oben her gilt die erste erreichte
+    table
+        .iter()
+        .rev()
+        .find(|(min, _)| c >= *min)
+        .map(|(_, color)| *color)
 }
 
 fn level_tone(level: Level) -> Tone {
@@ -230,6 +229,31 @@ fn level_color(level: Level) -> Colors {
         Level::Yellow => Colors::Yellow,
         Level::Red => Colors::OrangeRed,
         Level::Unknown => Colors::Gray,
+    }
+}
+
+/// Sicherheitsabstand der Abkürzungen in Bildpunkten: Nur was um mehr als diesen Betrag voll
+/// gedeckt oder leer ist, wird ohne Rechnung je Bildpunkt gezeichnet oder übergangen. Er ist viel
+/// größer als die Rundung und viel kleiner als eine Farbstufe.
+const SAFE: f32 = 0.02;
+/// Flacher als so viel Steigung je Bildpunkt gilt eine Kante als waagrecht; der Schnitt mit einer
+/// Zeile wäre dann zu ungenau.
+const FLAT: f32 = 0.01;
+
+/// Bereich von x in der Zeile `lim`, in dem `|k·(x − x0) + c| ≤ half` gilt. Läuft die Kante fast
+/// waagrecht, gibt es keinen brauchbaren Schnitt: `outer` (zu besuchender Bereich) liefert dann
+/// die ganze Zeile, sonst (sicher erfüllter Bereich) alles oder nichts.
+fn row_range(k: f32, c: f32, half: f32, x0: f32, lim: (i32, i32), outer: bool) -> (f32, f32) {
+    let (l0, l1) = (lim.0 as f32, lim.1 as f32);
+    if k.abs() > FLAT {
+        let (mid, reach) = (x0 - c / k, half / k.abs());
+        return (clampf(mid - reach, l0, l1), clampf(mid + reach, l0, l1));
+    }
+    let holds = |x: f32| (k * (x - x0) + c).abs() <= half;
+    if outer || (holds(l0) && holds(l1)) {
+        (l0, l1)
+    } else {
+        (l0, l0 - 1.0)
     }
 }
 
@@ -325,6 +349,23 @@ where
         }
     }
 
+    /// Voll gedeckter Lauf von `xa` bis einschließlich `xb`; schließt an den gesammelten Lauf an
+    fn solid(&mut self, xa: i32, xb: i32, y: i32, color: Option<Colors>) -> Result<(), CoreError> {
+        let (xa, xb) = (xa.max(0), xb.min(self.w - 1));
+        let Some(color) = color else {
+            return Ok(());
+        };
+        if xb < xa {
+            return Ok(());
+        }
+        self.emit(xa, y, color)?;
+        // `emit` verwirft Punkte außerhalb; nur ein angenommener Punkt wird verlängert
+        if (0..self.h).contains(&y) {
+            self.run_len += (xb - xa) as u32;
+        }
+        Ok(())
+    }
+
     /// Kreisbogen der halben Strichbreite `hw` mit runden Enden. `a0 < a1` in Radiant; eine
     /// Spanne ab 2π ergibt einen vollen Ring. Es werden nur die Bildpunkte des Rings besucht.
     #[allow(clippy::too_many_arguments)]
@@ -362,6 +403,14 @@ where
         };
         let ro = r + hw + 1.0;
         let ri = (r - hw - 1.0).max(0.0);
+        // Zwischen diesen Quadraten ist ein Bildpunkt voll gedeckt, außerhalb der weiteren leer:
+        // beides steht ohne Wurzel und Farbtabelle fest. Bei vollen Ringen gilt das überall, bei
+        // Bögen nur innerhalb des Winkels.
+        let color = shade(tone, 1.0);
+        let whole = full || half >= 3.1;
+        let sq = |v: f32| v.max(0.0) * v.max(0.0);
+        let (fo2, fi2) = (sq(r + hw - 0.5 - SAFE), sq(r - hw + 0.5 + SAFE));
+        let (lo2, li2) = (sq(r + hw + 0.5 + SAFE), sq(r - hw - 0.5 - SAFE));
         let y0 = ((cy - ro) as i32).max(0);
         let y1 = ((cy + ro) as i32 + 1).min(self.h - 1);
         for y in y0..=y1 {
@@ -384,8 +433,18 @@ where
                 let (xa, xb) = ((xa as i32 - 1).max(0), (xb as i32 + 1).min(self.w - 1));
                 for x in xa..=xb {
                     let dx = x as f32 - cx;
-                    let len = sqrt(dx * dx + dy * dy);
-                    let inside = full || half >= 3.1 || dx * mx + dy * my >= len * cos_half;
+                    let d2 = dx * dx + dy * dy;
+                    if whole {
+                        if d2 > lo2 || d2 < li2 {
+                            continue;
+                        }
+                        if d2 >= fi2 && d2 <= fo2 {
+                            self.solid(x, x, y, color)?;
+                            continue;
+                        }
+                    }
+                    let len = sqrt(d2);
+                    let inside = whole || dx * mx + dy * my >= len * cos_half;
                     let dist = if inside {
                         (len - r).abs()
                     } else {
@@ -423,16 +482,43 @@ where
         let xb = ((x0.max(x1) + pad) as i32 + 1).min(self.w - 1);
         let ya = ((y0.min(y1) - pad) as i32).max(0);
         let yb = ((y0.max(y1) + pad) as i32 + 1).min(self.h - 1);
+        // Je Zeile nur das Stück besuchen, das der Streifen um die Gerade schneidet, und das voll
+        // gedeckte Innere als Lauf schreiben. `ux`, `uy` ist die Richtung des Strichs.
+        let color = shade(tone, 1.0);
+        let len = sqrt(bb);
+        let (ux, uy) = (bx / len, by / len);
+        let core = hw - 0.5 - SAFE;
         for y in ya..=yb {
-            for x in xa..=xb {
-                let (px, py) = (x as f32 - x0, y as f32 - y0);
+            let py = y as f32 - y0;
+            // Abstand zur Geraden und Lage längs des Strichs sind linear in x
+            let across =
+                |half: f32, outer: bool| row_range(uy, -py * ux, half, x0, (xa, xb), outer);
+            let (sa, sb) = across(pad, true);
+            let (sa, sb) = ((sa as i32 - 1).max(xa), (sb as i32 + 1).min(xb));
+            let (mut fa, mut fb) = (1, 0);
+            if core > 0.0 && bb > 1.0 {
+                let (ca, cb) = across(core, false);
+                let (la, lb) = row_range(ux, py * uy - 0.5 * len, 0.5 * len, x0, (xa, xb), false);
+                fa = (ca.max(la) + SAFE).ceil() as i32;
+                fb = (cb.min(lb) - SAFE).floor() as i32;
+            }
+            let mut x = sa;
+            while x <= sb {
+                if x == fa && fb >= fa {
+                    self.solid(fa, fb.min(sb), y, color)?;
+                    x = fb + 1;
+                    continue;
+                }
+                let px = x as f32 - x0;
+                let x_now = x;
+                x += 1;
                 let t = clampf((px * bx + py * by) / bb, 0.0, 1.0);
                 let (qx, qy) = (px - t * bx, py - t * by);
                 let d2 = qx * qx + qy * qy;
                 if d2 > pad * pad {
                     continue;
                 }
-                self.put(x, y, tone, clampf(0.5 + hw - sqrt(d2), 0.0, 1.0))?;
+                self.put(x_now, y, tone, clampf(0.5 + hw - sqrt(d2), 0.0, 1.0))?;
             }
         }
         self.flush()
@@ -444,6 +530,8 @@ where
             return Ok(());
         }
         let ro = r + 1.0;
+        let color = shade(tone, 1.0);
+        let full = (r - 0.5 - SAFE).max(0.0);
         for y in ((cy - ro) as i32).max(0)..=((cy + ro) as i32 + 1).min(self.h - 1) {
             let dy = y as f32 - cy;
             if dy.abs() > ro {
@@ -452,12 +540,12 @@ where
             let xo = sqrt(ro * ro - dy * dy);
             for x in ((cx - xo) as i32 - 1).max(0)..=((cx + xo) as i32 + 1).min(self.w - 1) {
                 let dx = x as f32 - cx;
-                self.put(
-                    x,
-                    y,
-                    tone,
-                    clampf(0.5 + r - sqrt(dx * dx + dy * dy), 0.0, 1.0),
-                )?;
+                let d2 = dx * dx + dy * dy;
+                if d2 <= full * full {
+                    self.solid(x, x, y, color)?;
+                    continue;
+                }
+                self.put(x, y, tone, clampf(0.5 + r - sqrt(d2), 0.0, 1.0))?;
             }
         }
         self.flush()
@@ -481,8 +569,47 @@ where
             let (nx, ny) = (ey / len, -ex / len);
             edges[i] = (nx, ny, -(nx * a.0 + ny * a.1));
         }
+        // Je Zeile: das Stück, in dem alle drei Kanten noch Deckung zulassen, und darin das voll
+        // gedeckte Innere
+        let color = shade(tone, 1.0);
         for y in ya..=yb {
-            for x in xa..=xb {
+            let (mut oa, mut ob) = (xa as f32, xb as f32);
+            let (mut ia, mut ib) = (oa, ob);
+            for (nx, ny, c) in edges {
+                let rest = ny * y as f32 + c;
+                if nx.abs() > FLAT {
+                    let (o, i) = ((0.5 + SAFE - rest) / nx, (-0.5 - SAFE - rest) / nx);
+                    if nx > 0.0 {
+                        ob = ob.min(o);
+                        ib = ib.min(i);
+                    } else {
+                        oa = oa.max(o);
+                        ia = ia.max(i);
+                    }
+                } else {
+                    let (da, db) = (nx * xa as f32 + rest, nx * xb as f32 + rest);
+                    if da.min(db) > 0.5 + SAFE {
+                        ob = oa - 1.0;
+                    }
+                    if da.max(db) > -0.5 - SAFE {
+                        ib = ia - 1.0;
+                    }
+                }
+            }
+            if ob < oa {
+                continue;
+            }
+            let (fa, fb) = ((ia + SAFE).ceil() as i32, (ib - SAFE).floor() as i32);
+            let sb = (ob as i32 + 1).min(xb);
+            let mut x_next = (oa as i32 - 1).max(xa);
+            while x_next <= sb {
+                let x = x_next;
+                if x == fa && fb >= fa {
+                    self.solid(fa, fb.min(sb), y, color)?;
+                    x_next = fb + 1;
+                    continue;
+                }
+                x_next += 1;
                 let mut d = f32::MIN;
                 for (nx, ny, c) in edges {
                     d = d.max(nx * x as f32 + ny * y as f32 + c);
@@ -546,8 +673,17 @@ where
             let dy = y as f32 - cy;
             let xo = sqrt((ro * ro - dy * dy).max(0.0));
             let xi = sqrt((ri * ri - dy * dy).max(0.0)) - 1.0;
-            let xa = ((cx - xo) as i32).max(0);
-            let xb = ((cx + xo) as i32 + 1).min(self.w - 1);
+            let mut xa = ((cx - xo) as i32).max(0);
+            let mut xb = ((cx + xo) as i32 + 1).min(self.w - 1);
+            // Jenseits der Stirnseiten ist nichts zu zeichnen; bei runden Enden reicht die Kappe
+            // noch die halbe Breite weiter
+            let over = if round { hw + 1.0 } else { 0.5 + SAFE };
+            if c0 > 0.05 {
+                xa = xa.max((cx + (-over - s0 * dy) / c0) as i32 - 1);
+            }
+            if c1 > 0.05 {
+                xb = xb.min((cx + (over - s1 * dy) / c1) as i32 + 1);
+            }
 
             // Volles Inneres dieser Zeile: Ring geschnitten mit den beiden Stirnseiten
             let mut full = [(1i32, 0i32); 2];
@@ -623,6 +759,8 @@ where
                 x += 1;
                 let dx = px as f32 - cx;
                 if dx.abs() < xi {
+                    // Im leeren Innern des Rings: gleich auf die andere Seite
+                    x = x.max((cx + xi) as i32);
                     continue;
                 }
                 let d2 = dx * dx + dy * dy;
