@@ -166,6 +166,13 @@ impl DrainControl {
         }
     }
 
+    /// Abflussrate zurück auf den Standard
+    pub fn reset_flow_rate(&mut self) {
+        let standard = Self::default();
+        self.flow_rate_offset = standard.flow_rate_offset;
+        self.flow_rate_slope = standard.flow_rate_slope;
+    }
+
     pub fn is_flowing(&self) -> bool {
         self.is_flowing
     }
@@ -212,8 +219,10 @@ impl DrainControl {
 }
 
 pub struct FlashControl {
-    pub pin_function: OutPinFunction,
+    pin_function: OutPinFunction,
     pub test_counter: u8,
+    // Ausgang noch einmal auf Aus stellen, nachdem die Funktion abgewählt wurde
+    pending_off: Option<PinState>,
 }
 
 impl Default for FlashControl {
@@ -221,12 +230,17 @@ impl Default for FlashControl {
         FlashControl {
             pin_function: OutPinFunction::None,
             test_counter: 0,
+            pending_off: None,
         }
     }
 }
 
 impl FlashControl {
     pub fn tick_1s(&mut self, cm: &mut CoreModel) -> Option<PinState> {
+        if let Some(state) = self.pending_off.take() {
+            cm.control.hw_pins.out_flash = state;
+            return Some(state);
+        }
         if self.test_counter > 0 {
             self.test_counter -= 1;
             return self.switch_on(cm);
@@ -247,6 +261,12 @@ impl FlashControl {
     }
 
     pub fn set_pin_function(&mut self, pin_function: OutPinFunction) {
+        self.pending_off = match (pin_function, self.pin_function) {
+            (OutPinFunction::None, OutPinFunction::None) => self.pending_off,
+            (OutPinFunction::None, OutPinFunction::Closed) => Some(PinState::High),
+            (OutPinFunction::None, OutPinFunction::Opened) => Some(PinState::Low),
+            _ => None,
+        };
         self.pin_function = pin_function;
     }
 
@@ -289,6 +309,14 @@ impl Default for SpeedToFlyControl {
 }
 
 impl SpeedToFlyControl {
+    /// Einstellung zurück auf den Standard; die Schalterstellung bleibt bekannt
+    pub fn reset_config(&mut self) {
+        *self = SpeedToFlyControl {
+            raw_state: self.raw_state,
+            ..Self::default()
+        };
+    }
+
     pub fn set_state(&mut self, cm: &mut CoreModel, pin_state: PinState) {
         cm.control.hw_pins.in_speed_to_fly = pin_state;
         self.raw_state = Some(pin_state);
@@ -400,6 +428,15 @@ fn pin_is_active(function: InPinFunction, state: Option<PinState>) -> bool {
 }
 
 impl GearAlarmControl {
+    /// Einstellungen zurück auf den Standard; die Schalterstellungen bleiben bekannt
+    pub fn reset_config(&mut self) {
+        *self = GearAlarmControl {
+            raw_gear: self.raw_gear,
+            raw_airbrakes: self.raw_airbrakes,
+            ..Self::default()
+        };
+    }
+
     // sets the pin state and returns true, if the alarm sound is wanted
     pub fn set_gear_pin_state(&mut self, cm: &mut CoreModel, state: PinState) -> bool {
         self.raw_gear = Some(state);
@@ -483,6 +520,9 @@ impl GearAlarmControl {
                     cm.config.overlay1_display = Overlay1Display::Info(mode);
                     cm.config.type_of_info = TypeOfInfo::GearAlarm;
                 }
+            } else {
+                // Nach dem Neuladen der Einstellungen fehlt das Symbol
+                cm.control.vislible_icons.show(VisibleIcon::GearAlarm);
             }
         } else {
             if cm.config.type_of_info == TypeOfInfo::GearAlarm {

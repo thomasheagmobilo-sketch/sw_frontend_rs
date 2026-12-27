@@ -83,9 +83,9 @@ pub enum ResetReason {
 }
 
 // This queue transports the configuration PersItems from controller to the idle loop.
-// Größter Stau: zweimal ein voller Zwischenspeicher (je 8 Werte und das Löschen der eigenen
-// Polare), Profilwechsel und die Meldungen des Sekundentakts.
-const MAX_IDLE_EVENTS: usize = 32;
+// Größter Stau: zweimal ein voller Zwischenspeicher (je 16 Werte und das Löschen der
+// eigenen Polare), Profilwechsel und die Meldungen des Sekundentakts.
+const MAX_IDLE_EVENTS: usize = 64;
 pub type QIdleEvents = Queue<IdleEvent, MAX_IDLE_EVENTS>;
 pub type PIdleEvents = Producer<'static, IdleEvent, MAX_IDLE_EVENTS>;
 pub type CIdleEvents = Consumer<'static, IdleEvent, MAX_IDLE_EVENTS>;

@@ -1,5 +1,8 @@
 use crate::{
-    controller::{persist, persist::set_vario_mode, Echo},
+    controller::{
+        persist::{self, set_vario_mode, ExternalBallast},
+        Echo,
+    },
     model::{GpsState, VarioModeControl},
     utils::ParseSlice,
     CoreController, CoreError, CoreModel, FloatToPressure, FloatToSpeed, PersistenceId, Variant,
@@ -74,16 +77,9 @@ impl CoreController {
                 )
             }
             b"BAL" => {
-                cm.glider_data
-                    .set_ballast_fraction(in_range(val, 0.00, 1.00)?);
-                let val = cm.glider_data.water_ballast;
-                persist::persist_set(
-                    self,
-                    cm,
-                    Variant::Mass(val),
-                    PersistenceId::WaterBallast,
-                    Echo::Can,
-                );
+                let fraction = in_range(val, 0.00, 1.00)?;
+                let ballast = ExternalBallast::Fraction(fraction);
+                persist::set_external_ballast(self, cm, ballast, Echo::Can);
             }
             b"BUGS" => {
                 let val = 1.0 + in_range(val, 0.0, 50.0)? / 100.0;

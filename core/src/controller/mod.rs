@@ -74,7 +74,7 @@ pub enum Timer {
     CloseMenu,
 }
 
-pub const MAX_PERS_IDS: usize = 8;
+pub const MAX_PERS_IDS: usize = 16;
 /// Ticks (100 ms) without sensor frame until the values are invalid (3 s)
 const VARIO_TIMEOUT_TICKS: u32 = 30;
 
@@ -107,6 +107,8 @@ pub struct CoreController {
     /// Größer 0: Das Laden läuft noch. Zählt in Schritten der Speicher-Wartezeit herunter, damit
     /// ein verlorener Auftrag das Speichern nicht für immer aufhält.
     reload_wait: u8,
+    /// Ballast, der während des Ladens von außen kam
+    late_ballast: Option<(persist::ExternalBallast, Echo)>,
     queue_to_idle_task: PIdleEvents,
     queue_from_idle_task: CPersistenceItems,
     p_tx_frames: PTxFrames<MAX_TX_FRAMES>,
@@ -138,6 +140,10 @@ impl CoreController {
         ]);
         scheduler.every(Timer::Ticker1Hz, 1.secs());
         scheduler.every(Timer::NmeaFast, 200.millis());
+        scheduler.after(
+            Timer::PersistSetting,
+            crate::basic_config::PERSISTENCE_TIMEOUT.millis(),
+        );
         let mut polar = Polar::default();
         polar.recalc_glider(&core_model.glider_data);
         Self {
@@ -162,7 +168,9 @@ impl CoreController {
             club_reset_pending: false,
             club_reset_done: false,
             reload_number: 0,
-            reload_wait: 0,
+            // Auch beim Einschalten wird zuerst geladen
+            reload_wait: persist::RELOAD_WAIT,
+            late_ballast: None,
             queue_to_idle_task,
             queue_from_idle_task,
             p_tx_frames,

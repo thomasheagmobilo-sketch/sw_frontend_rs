@@ -4,7 +4,8 @@ use crate::{
             can_ids::{gps, sensor, sensor_legacy},
             frontend_masster, object_id, CanActive,
         },
-        persist, Echo,
+        persist::{self, ExternalBallast},
+        Echo,
     },
     into_range_0_360, into_range_180_180,
     model::{editable::Content, GpsState, VarioModeControl, VisibleIcon},
@@ -121,17 +122,8 @@ impl CoreController {
             CanConfigId::WaterBallast => {
                 if let Some(val) = frame.read_opt_f32(4) {
                     // Only 0..max_ballast, otherwise keep the current value
-                    if !(0.0..=cm.glider_data.basic_glider_data.max_ballast).contains(&val) {
-                        return;
-                    }
-                    let val = val.kg();
-                    persist::persist_set(
-                        self,
-                        cm,
-                        Variant::Mass(val),
-                        PersistenceId::WaterBallast,
-                        Echo::Nmea,
-                    );
+                    let ballast = ExternalBallast::Mass(val.kg());
+                    persist::set_external_ballast(self, cm, ballast, Echo::Nmea);
                 }
             }
             CanConfigId::Bugs => {
@@ -201,18 +193,8 @@ impl CoreController {
             }
             CanConfigId::WaterBallastFraction => {
                 if let Some(fraction) = frame.read_opt_f32(4) {
-                    // Same range as the NMEA path
-                    if !(0.0..=1.0).contains(&fraction) {
-                        return;
-                    }
-                    cm.glider_data.set_ballast_fraction(fraction);
-                    persist::persist_set(
-                        self,
-                        cm,
-                        Variant::Mass(cm.glider_data.water_ballast),
-                        PersistenceId::WaterBallast,
-                        Echo::Nmea,
-                    )
+                    let ballast = ExternalBallast::Fraction(fraction);
+                    persist::set_external_ballast(self, cm, ballast, Echo::Nmea);
                 }
             }
             _ => (),

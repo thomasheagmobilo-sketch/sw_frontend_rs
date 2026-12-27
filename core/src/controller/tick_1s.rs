@@ -256,7 +256,8 @@ fn process_hardware_pins(cm: &mut CoreModel, cc: &mut CoreController) {
 
 fn sync_config_items(cm: &mut CoreModel, cc: &mut CoreController) {
     // Only if frontend is can bus master
-    if cm.control.is_can_master {
+    // and not while the values are being reloaded
+    if cm.control.is_can_master && !super::persist::is_loading(cc) {
         // every 3 seconds please
         if (cm.control.alive_ticks / 10).is_multiple_of(3) {
             let bugs = Variant::F32(cm.glider_data.bugs());

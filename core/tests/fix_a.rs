@@ -43,7 +43,20 @@ struct R {
 }
 
 impl R {
+    /// Gerät nach dem Einschalten, alle Einstellungen geladen
     fn new() -> Self {
+        let mut r = Self::ungeladen();
+        r.geladen();
+        r
+    }
+
+    /// Endmarke, die jedes Gerät nach den gespeicherten Einstellungen schickt
+    fn geladen(&mut self) {
+        self.pers.enqueue(PersistenceItem::loaded(0)).ok().unwrap();
+        self.cc.tick_1ms(self.ms, &mut self.cm);
+    }
+
+    fn ungeladen() -> Self {
         let mut cm = CoreModel::new(&DEVICE_CONST, 0x1234_5678);
         let (p_idle, idle) = Box::leak(Box::new(QIdleEvents::new())).split();
         let (pers, c_pers) = Box::leak(Box::new(QPersistenceItems::new())).split();
@@ -959,7 +972,7 @@ fn f1_nmea_ohne_vario_kein_plarv() {
 #[test]
 fn f16_gespeicherter_ballast_wird_nach_dem_laden_begrenzt() {
     for (max, soll) in [(100.0, 100.0), (320.0, 310.0)] {
-        let mut r = R::new();
+        let mut r = R::ungeladen();
         for (id, v) in [
             (PersistenceId::WaterBallast, 310.0),
             (PersistenceId::MaxBallast, max),
@@ -970,6 +983,7 @@ fn f16_gespeicherter_ballast_wird_nach_dem_laden_begrenzt() {
                 .unwrap();
             r.run(50);
         }
+        r.geladen();
         r.run(6000);
         assert_eq!(
             r.cm.glider_data.water_ballast.to_kg(),

@@ -82,7 +82,12 @@ impl CoreModel {
     pub fn reset(&mut self) {
         self.calculated = Calculated::default();
         self.config = Config::default(&self.device_const.dark_theme, self.config.uuid);
-        self.control = Control::default();
+        // Hauptrolle am Bus und Schalterstellungen werden nur bei Änderungen gemeldet
+        self.control = Control {
+            is_can_master: self.control.is_can_master,
+            hw_pins: self.control.hw_pins,
+            ..Control::default()
+        };
         self.device = Device::default();
         self.glider_data = GliderData::from_basic_glider_data(*polar_store::from_raw_idx(
             self.config.glider_idx as usize,

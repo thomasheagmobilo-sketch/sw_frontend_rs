@@ -115,7 +115,14 @@ struct Rig {
     /// alle gespeicherten Datumswerte
     dates: Vec<[u8; 4]>,
 }
+/// Gerät nach dem Einschalten, alle Einstellungen geladen (Endmarke empfangen)
 fn rig() -> Rig {
+    let mut r = rig_ungeladen();
+    let _ = r.pers.enqueue(PersistenceItem::loaded(0));
+    r.cc.tick_1ms(r.ms, &mut r.cm);
+    r
+}
+fn rig_ungeladen() -> Rig {
     let mut cm = CoreModel::new(&DEVICE_CONST, UUID);
     let qi: &'static mut QIdleEvents = Box::leak(Box::new(Queue::new()));
     let qp: &'static mut QPersistenceItems = Box::leak(Box::new(Queue::new()));
@@ -183,7 +190,7 @@ impl Rig {
     /// Neustart des Geräts: neuer Regler, Werte aus dem EEPROM laden
     fn restart(mem: &Mem) -> Rig {
         let mut ee = eeprom_on(mem);
-        let mut n = rig();
+        let mut n = rig_ungeladen();
         n.load(&mut ee, 0);
         n
     }
@@ -761,6 +768,19 @@ fn verein_einschalten_am_folgetag_setzt_zurueck() {
     r.sekunde(0.0, (2026, 12, 26));
     assert_eq!(r.standard_profile, 1);
     assert_eq!(r.dates, vec![d(2026, 12, 26)]);
+}
+
+/// Neuer Tag im Flug erkannt, Vereinsmodus aus- und später wieder eingeschaltet: Das alte
+/// Vormerken setzt nicht mehr zurück.
+#[test]
+fn verein_abschalten_loescht_das_vormerken() {
+    let mut r = verein((2026, 12, 25));
+    r.sekunde(100.0, (2026, 12, 26));
+    r.cm.config.club_mode = false;
+    r.sekunde(100.0, (2026, 12, 26));
+    r.cm.config.club_mode = true;
+    r.sekunde(0.0, (2026, 12, 26));
+    assert_eq!(r.standard_profile, 0);
 }
 
 /// Einschalten am selben Tag: nichts passiert.

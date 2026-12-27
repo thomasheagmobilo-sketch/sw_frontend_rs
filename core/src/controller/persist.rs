@@ -219,6 +219,9 @@ pub enum Echo {
     NmeaAndCanNoEeprom,
 }
 
+/// Größter einstellbarer Höchstballast in kg
+const MAX_BALLAST_LIMIT: f32 = 350.0;
+
 /// Erlaubter Bereich von Zahlenwerten, bei denen ein Ausreißer Anzeige, Polare oder Sollfahrt
 /// verfälschen würde. Entspricht den Editoren, in der Einheit mit dem größten Bereich.
 fn valid_range(id: PersistenceId) -> Option<core::ops::RangeInclusive<f32>> {
@@ -227,7 +230,7 @@ fn valid_range(id: PersistenceId) -> Option<core::ops::RangeInclusive<f32>> {
         PersistenceId::PilotWeight => 0.0..=250.0,
         PersistenceId::Qnh => 850.0..=1100.0, // hPa
         PersistenceId::EmptyMass => 5.0..=850.0,
-        PersistenceId::MaxBallast => 0.0..=350.0,
+        PersistenceId::MaxBallast => 0.0..=MAX_BALLAST_LIMIT,
         PersistenceId::ReferenceWeight => 100.0..=1000.0,
         PersistenceId::PolarValueV1 | PersistenceId::PolarValueV2 | PersistenceId::PolarValueV3 => {
             30.0..=250.0
@@ -463,7 +466,7 @@ fn limit_water_ballast(cm: &CoreModel, item: PersistenceItem) -> PersistenceItem
 /// Muster geladen). Nicht bei offenem Editor: Der stellt jedes Muster beim Blättern sofort ein,
 /// auch solche ohne Ballast; der Ballast des Piloten ginge sonst verloren.
 pub fn limit_restored_ballast(cc: &mut CoreController, cm: &mut CoreModel) {
-    if cm.control.editor.active || cc.reload_wait > 0 {
+    if cm.control.editor.active || is_loading(cc) {
         return;
     }
     let ballast = cm.glider_data.water_ballast.to_kg();
@@ -491,12 +494,16 @@ pub fn persist_set(
     if !is_valid(&item) {
         return; // weder übernehmen noch speichern
     }
-    // Wasserballast nie über dem Höchstwert des gewählten Musters
-    let item = if id == PersistenceId::WaterBallast {
+    // Wasserballast nie über dem Höchstwert des gewählten Musters. Während des Ladens ist das
+    // Muster noch nicht bekannt, dann begrenzt limit_restored_ballast() danach.
+    let item = if id == PersistenceId::WaterBallast && !is_loading(cc) {
         limit_water_ballast(cm, item)
     } else {
         item
     };
+    if id == PersistenceId::WaterBallast {
+        cc.late_ballast = None; // Die jüngste Eingabe gilt
+    }
     // silently ignore values like NAN, is_subnormal etc
     let _ = restore_item(cc, cm, item);
 
@@ -579,6 +586,8 @@ pub fn delete_config(cm: &mut CoreModel, cc: &mut CoreController) {
     store_before_reload(cm, cc);
     cc.send_idle_event(IdleEvent::ClearEepromItems(DELETE_CONFIG_LIST));
     reload(cm, cc);
+    cc.drain_control.reset_flow_rate();
+    cc.late_ballast = None;
 }
 
 pub fn factory_reset(cm: &mut CoreModel, cc: &mut CoreController) {
@@ -586,14 +595,37 @@ pub fn factory_reset(cm: &mut CoreModel, cc: &mut CoreController) {
     let item = PersistenceItem::from_i8(PersistenceId::DeleteAll, 0);
     cc.send_idle_event(IdleEvent::SetEepromItem(item));
     reload(cm, cc);
+    // Geladen wird nach dem Löschen nichts mehr
+    reset_controller_config(cm, cc);
+    cc.late_ballast = None;
+}
+
+/// Einstellungen, die nur im Regler stehen und die `cm.reset()` deshalb nicht erreicht
+fn reset_controller_config(cm: &mut CoreModel, cc: &mut CoreController) {
+    reset_filter_times(cm, cc);
+    cc.drain_control.reset_flow_rate();
+    cc.drain_control.set_pin_function(InPinFunction::None, cm);
+    cc.flash_control.set_pin_function(OutPinFunction::None);
+    cc.speed_to_fly_control.reset_config();
+    cc.gear_alarm_control.reset_config();
+}
+
+fn reset_filter_times(cm: &CoreModel, cc: &mut CoreController) {
+    cc.av2_climb_rate
+        .set_time_const(cm.config.av2_climb_rate_tc);
+    cc.av_speed_to_fly
+        .set_time_const(cm.config.av_speed_to_fly_tc);
 }
 
 pub fn user_profile(cm: &mut CoreModel, cc: &mut CoreController) {
     store_before_reload(cm, cc);
     let item = PersistenceItem::from_u8(PersistenceId::UserProfile, cm.config.user_profile);
     cc.send_idle_event(IdleEvent::SetEepromItem(item));
-    let item = PersistenceItem::from_bool(PersistenceId::ClubMode, cm.config.club_mode);
-    cc.send_idle_event(IdleEvent::SetEepromItem(item));
+    // Solange noch geladen wird, steht hier der Standardwert, nicht der des Piloten
+    if !is_loading(cc) {
+        let item = PersistenceItem::from_bool(PersistenceId::ClubMode, cm.config.club_mode);
+        cc.send_idle_event(IdleEvent::SetEepromItem(item));
+    }
     reload(cm, cc);
 }
 
@@ -608,13 +640,18 @@ pub fn restore_stanard_proflile(cm: &mut CoreModel, cc: &mut CoreController) {
 const CLUB_RESET_MAX_SPEED_KMH: f32 = 40.0;
 
 pub fn set_date_time(cm: &mut CoreModel, cc: &mut CoreController, date_time: DateTime) {
-    if cm.control.alive_ticks < 10 || cm.sensor.gps_state == GpsState::NoGps {
+    // Solange geladen wird, sind Vereinsmodus und gespeichertes Datum noch nicht bekannt
+    if cm.control.alive_ticks < 10 || cm.sensor.gps_state == GpsState::NoGps || is_loading(cc) {
         return;
     }
     let new_date = *date_time.date();
     let old_date = *cm.sensor.gps_date_time.date();
     cm.sensor.gps_date_time = date_time;
 
+    if !cm.config.club_mode {
+        // Wird der Vereinsmodus später wieder eingeschaltet, zählt erst der nächste neue Tag
+        cc.club_reset_pending = false;
+    }
     if new_date != old_date {
         if cm.config.club_mode {
             // Das Datum wird erst beim Zurücksetzen gespeichert. Würde es schon im Flug
@@ -658,7 +695,7 @@ fn store_before_reload(cm: &mut CoreModel, cc: &mut CoreController) {
 
 /// So oft wird das Speichern höchstens um PERSISTENCE_TIMEOUT verschoben (zusammen 10 s). Das
 /// Kopieren des Standardprofils und das Laden dauern auch mit Wiederholungen nicht so lange.
-const RELOAD_WAIT: u8 = 20;
+pub(super) const RELOAD_WAIT: u8 = 20;
 
 /// Standardwerte einstellen und die Einstellungen neu aus dem EEPROM laden lassen
 fn reload(cm: &mut CoreModel, cc: &mut CoreController) {
@@ -667,8 +704,59 @@ fn reload(cm: &mut CoreModel, cc: &mut CoreController) {
     cc.reload_wait = RELOAD_WAIT;
     cc.send_idle_event(IdleEvent::RestoreEepromItems(cc.reload_number));
     cm.reset();
+    // Ein Profil ohne eigene Filterzeiten bekommt die Standardwerte
+    reset_filter_times(cm, cc);
     cc.scheduler
         .after(crate::Timer::PersistSetting, PERSISTENCE_TIMEOUT.millis());
+}
+
+/// Nach Einschalten, Profilwechsel oder Zurücksetzen sind noch nicht alle Einstellungen geladen
+pub fn is_loading(cc: &CoreController) -> bool {
+    cc.reload_wait > 0
+}
+
+/// Ballast, wie ihn Sensorbox oder NMEA-Gerät melden
+#[derive(Clone, Copy)]
+pub enum ExternalBallast {
+    Mass(Mass),
+    /// Anteil am Höchstballast des Musters, 0..1
+    Fraction(f32),
+}
+
+/// Ballast von außen übernehmen. Unzulässige Werte werden verworfen, der bisherige bleibt.
+/// Während des Ladens ist das Muster noch nicht bekannt: Der Wert wird bis zum Ende gemerkt.
+pub fn set_external_ballast(
+    cc: &mut CoreController,
+    cm: &mut CoreModel,
+    ballast: ExternalBallast,
+    echo: Echo,
+) {
+    if is_loading(cc) {
+        let valid = match ballast {
+            ExternalBallast::Mass(mass) => (0.0..=MAX_BALLAST_LIMIT).contains(&mass.to_kg()),
+            ExternalBallast::Fraction(fraction) => (0.0..=1.0).contains(&fraction),
+        };
+        if valid {
+            cc.late_ballast = Some((ballast, echo));
+        }
+        return;
+    }
+    let max = cm.glider_data.basic_glider_data.max_ballast;
+    let mass = match ballast {
+        ExternalBallast::Mass(mass) if (0.0..=max).contains(&mass.to_kg()) => mass,
+        ExternalBallast::Fraction(fraction) if (0.0..=1.0).contains(&fraction) => {
+            cm.glider_data.set_ballast_fraction(fraction);
+            cm.glider_data.water_ballast
+        }
+        _ => return,
+    };
+    persist_set(
+        cc,
+        cm,
+        Variant::Mass(mass),
+        PersistenceId::WaterBallast,
+        echo,
+    );
 }
 
 /// Die Hauptschleife hat alle Einstellungen des Auftrags `number` geschickt
@@ -676,6 +764,7 @@ pub(super) fn settings_loaded(cc: &mut CoreController, cm: &mut CoreModel, numbe
     if number != cc.reload_number {
         // Inzwischen wurde erneut gewechselt: Reste des übersprungenen Profils verwerfen
         cm.reset();
+        reset_controller_config(cm, cc);
         return;
     }
     cc.reload_wait = 0;
@@ -700,6 +789,9 @@ pub fn store_persistence_ids(cm: &mut CoreModel, cc: &mut CoreController) {
         cc.scheduler
             .after(crate::Timer::PersistSetting, PERSISTENCE_TIMEOUT.millis());
         return;
+    }
+    if let Some((ballast, echo)) = cc.late_ballast.take() {
+        set_external_ballast(cc, cm, ballast, echo);
     }
     store_eeprom(cc);
 

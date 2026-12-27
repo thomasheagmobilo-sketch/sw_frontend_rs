@@ -71,6 +71,8 @@ struct Geraet {
     uhr: u32,
     frei: u32,
     laden: Vec<PersistenceItem>,
+    /// Ladeauftrag: kommt erst dran, wenn keine anderen Aufträge mehr warten (idle_loop.rs)
+    vorgemerkt: Option<u8>,
     /// Über CAN gesendet
     gesendet: Vec<Frame>,
     /// Aufträge zum Neuladen gehen verloren (volle Warteschlange)
@@ -102,6 +104,7 @@ impl Geraet {
             uhr: 0,
             frei: 0,
             laden: vec![],
+            vorgemerkt: None,
             gesendet: vec![],
             laden_verloren: false,
             neustart: false,
@@ -128,7 +131,13 @@ impl Geraet {
             self.cc.tick_1ms(self.ms, &mut self.cm);
             // Die Hauptschleife lädt erst zu Ende, bevor sie weitere Aufträge annimmt
             while self.laden.is_empty() && self.uhr >= self.frei {
-                let Some(e) = self.idle.dequeue() else { break };
+                let Some(e) = self.idle.dequeue() else {
+                    if let Some(n) = self.vorgemerkt.take() {
+                        self.lade(n);
+                        self.frei = self.uhr + 50;
+                    }
+                    break;
+                };
                 self.auftrag(e);
             }
             while let Some(f) = self.tx.dequeue() {
@@ -148,8 +157,8 @@ impl Geraet {
             }
             IdleEvent::RestoreEepromItems(_) if self.laden_verloren => 0,
             IdleEvent::RestoreEepromItems(nummer) => {
-                self.lade(nummer);
-                50
+                self.vorgemerkt = Some(nummer);
+                0
             }
             IdleEvent::RestoreToSandardProfile => {
                 let _ = self.eeprom.restore_standard(&mut || ());
@@ -176,6 +185,14 @@ impl Geraet {
         self.cm.sensor.gps_speed_valid = true;
         let jetzt = DateTime::from_vals(2026, 12, tag, 9, 0, 0);
         persist::set_date_time(&mut self.cm, &mut self.cc, jetzt);
+    }
+    /// Einstellung `id` über CAN
+    fn can_wert(&mut self, id: u16, wert: f32) {
+        let mut d = [0u8; 8];
+        d[..2].copy_from_slice(&id.to_le_bytes());
+        d[4..].copy_from_slice(&wert.to_le_bytes());
+        let f = Frame::generic(CanFrame::from_slice(0x412, &d), 2);
+        self.cc.read_can_frame(&mut self.cm, &f);
     }
     fn zeichne(&mut self) {
         self.view.prepare(&mut self.cm);
@@ -1142,3 +1159,469 @@ fn muster_waehrend_des_ladens_verstellt() {
     pruefe(&g);
     pruefe(&Geraet::start(&chip));
 }
+
+/// Zurücksetzen und Profilwechsel: Im Regler gilt ohne Neustart dasselbe wie danach
+#[test]
+fn zuruecksetzen_gilt_auch_im_regler() {
+    use PersistenceId as P;
+    let regler = |g: &Geraet| {
+        let cc = &g.cc;
+        (
+            (
+                cc.drain_control.flow_rate_offset,
+                cc.drain_control.flow_rate_slope,
+                cc.drain_control.pin_function() as u8,
+                cc.drain_control.is_flowing(),
+            ),
+            cc.flash_control.pin_function() as u8,
+            cc.speed_to_fly_control.pin_function() as u8,
+            cc.speed_to_fly_control.vario_mode() as u8,
+            cc.gear_alarm_control.gear_pin_function() as u8,
+            cc.gear_alarm_control.airbrakes_pin_function() as u8,
+            cc.gear_alarm_control.gear_pin_mode() as u8,
+        )
+    };
+    let mut falsch = vec![];
+    for art in ["loeschen", "werk", "standard", "wechsel1", "wechsel2"] {
+        let chip = leerer_chip();
+        let mut g = drei_profile(&chip);
+        for (id, wert) in [
+            (P::DrainPinConfig, 2),
+            (P::FlashControl, 1),
+            (P::SpeedToFlyPinConfig, 1),
+            (P::GearPinConfig, 1),
+            (P::AirbrakesPinConfig, 1),
+            (P::GearAlarmMode, 0),
+        ] {
+            let v = Variant::U8(wert);
+            persist::persist_set(&mut g.cc, &mut g.cm, v, id, Echo::None);
+        }
+        g.warte(1500);
+        for (id, wert) in [
+            (P::FlowEmpty, 90.0),
+            (P::FlowSlope, 0.5),
+            (P::TcClimbRate, 60.0),
+            (P::TcSpeedToFly, 20.0),
+        ] {
+            g.setze(id, wert, Echo::None);
+        }
+        let Geraet { cm, cc, .. } = &mut g;
+        cc.speed_to_fly_control.set_state(cm, PinState::Low);
+        g.warte(1500);
+        neu_laden(&mut g, art);
+        g.warte(3000);
+        let mut n = Geraet::start(&chip);
+        let Geraet { cm, cc, .. } = &mut n;
+        cc.speed_to_fly_control.set_state(cm, PinState::Low);
+        let (da, neu) = (regler(&g), regler(&n));
+        if da != neu {
+            falsch.push((art, da, neu));
+        }
+    }
+    assert!(falsch.is_empty(), "(da, nach Neustart) {falsch:#?}");
+}
+
+/// Nach dem Werksreset neu eingestellt: Die Schalter stehen noch, wie sie standen, und wirken sofort
+#[test]
+fn schalterstellung_ueberlebt_den_werksreset() {
+    use PersistenceId as P;
+    let chip = leerer_chip();
+    let mut g = drei_profile(&chip);
+    let Geraet { cm, cc, .. } = &mut g;
+    cc.speed_to_fly_control.set_state(cm, PinState::Low);
+    cc.gear_alarm_control.set_gear_pin_state(cm, PinState::Low);
+    cc.gear_alarm_control
+        .set_airbrakes_pin_state(cm, PinState::Low);
+    neu_laden(&mut g, "werk");
+    g.warte(3000);
+    assert!(!g.cc.gear_alarm_control.is_audible());
+    for (id, wert) in [
+        (P::SpeedToFlyPinConfig, 1),
+        (P::GearPinConfig, 1),
+        (P::AirbrakesPinConfig, 1),
+    ] {
+        let v = Variant::U8(wert);
+        persist::persist_set(&mut g.cc, &mut g.cm, v, id, Echo::None);
+    }
+    g.warte(1500);
+    assert!(g.cc.speed_to_fly_control.vario_mode() == VarioMode::SpeedToFly);
+    assert!(g.cc.gear_alarm_control.is_audible());
+}
+
+/// Zweiter Profilwechsel im Ladefenster schaltet den Vereinsmodus ab
+#[test]
+fn vereinsmodus_uebersteht_zwei_wechsel() {
+    let mut falsch = vec![];
+    for abstand in (0..600).step_by(10) {
+        let chip = leerer_chip();
+        let mut g = verein(&chip);
+        g.wechsle(1);
+        g.warte(abstand);
+        g.wechsle(2);
+        g.warte(3000);
+        if !g.cm.config.club_mode || !Geraet::start(&chip).cm.config.club_mode {
+            falsch.push(abstand);
+        }
+    }
+    assert!(falsch.is_empty(), "Abstände in ms: {falsch:?}");
+}
+
+/// Ablassen läuft beim Profilwechsel weiter: Anzeige und Speicher bleiben beim echten Ballast
+#[test]
+fn ablassen_laeuft_beim_profilwechsel_weiter() {
+    let mit = (0..100)
+        .find(|i| polar_store::from_raw_idx(*i).max_ballast >= 200.0)
+        .unwrap();
+    let mut falsch = vec![];
+    for abstand in (0..1000).step_by(3) {
+        let chip = leerer_chip();
+        let mut g = drei_profile(&chip);
+        persist::persist_set(
+            &mut g.cc,
+            &mut g.cm,
+            Variant::I32(mit as i32),
+            PersistenceId::Glider,
+            Echo::None,
+        );
+        persist::persist_set(
+            &mut g.cc,
+            &mut g.cm,
+            Variant::U8(1),
+            PersistenceId::DrainPinConfig,
+            Echo::None,
+        );
+        g.warte(1500);
+        for p in [1, 2] {
+            g.wechsle(p);
+            g.warte(1500);
+            g.setze(PersistenceId::WaterBallast, 190.0, Echo::None);
+            g.warte(1500);
+        }
+        g.warte(abstand);
+        let Geraet { cm, cc, .. } = &mut g;
+        cc.drain_control.set_state(cm, PinState::Low);
+        g.wechsle(1);
+        g.warte(3500);
+        let da = g.cm.glider_data.water_ballast.to_kg();
+        if !(186.0..=190.0).contains(&da) {
+            falsch.push((abstand, da));
+        }
+    }
+    assert!(falsch.is_empty(), "{} von 334: {falsch:?}", falsch.len());
+}
+
+/// Ballast über CAN während des Ladens
+#[test]
+fn ballast_waehrend_des_ladens() {
+    let mit = (0..100)
+        .find(|i| polar_store::from_raw_idx(*i).max_ballast >= 200.0)
+        .unwrap();
+    let mut falsch = vec![];
+    for abstand in (0..600).step_by(5) {
+        let chip = leerer_chip();
+        let mut g = drei_profile(&chip);
+        persist::persist_set(
+            &mut g.cc,
+            &mut g.cm,
+            Variant::I32(mit as i32),
+            PersistenceId::Glider,
+            Echo::None,
+        );
+        g.warte(1500);
+        g.wechsle(1);
+        g.warte(abstand);
+        g.setze(PersistenceId::WaterBallast, 190.0, Echo::None);
+        g.warte(3000);
+        let da = g.cm.glider_data.water_ballast.to_kg();
+        let neu = Geraet::start(&chip).cm.glider_data.water_ballast.to_kg();
+        if (da, neu) != (190.0, 190.0) {
+            falsch.push((abstand, da, neu));
+        }
+    }
+    assert!(falsch.is_empty(), "{falsch:?}");
+}
+
+/// Fernwert bei Profilwechsel im Ladefenster
+#[test]
+fn fernwert_beim_doppelten_wechsel() {
+    use corelib::{editable::Content, CanConfigId, RemoteConfig};
+    let id = CanConfigId::SensTiltRoll;
+    let mut falsch = vec![];
+    for a in (0..400).step_by(10) {
+        for b in (0..200).step_by(10) {
+            let mut g = drei_profile(&leerer_chip());
+            g.cm.control.editor.content = Content::F32(Some(2.0));
+            let soll = format!(
+                "{:?}",
+                g.cm.can_frame_remote_config(id, RemoteConfig::Set).unwrap()
+            );
+            g.wechsle(1);
+            g.warte(a);
+            g.wechsle(2);
+            g.warte(b);
+            g.cm.control.editor.content = Content::F32(Some(2.0));
+            g.gesendet.clear();
+            persist::send_can_config_frame(&mut g.cm, &mut g.cc, id, RemoteConfig::Set);
+            g.warte(3000);
+            if g.gesendet
+                .iter()
+                .filter(|f| format!("{f:?}") == soll)
+                .count()
+                != 1
+            {
+                falsch.push((a, b));
+            }
+        }
+    }
+    assert!(falsch.is_empty(), "{}: {falsch:?}", falsch.len());
+}
+
+/// Zufall: mehrere Ladevorgänge und Verstellungen dicht hintereinander. Der zuletzt nach dem
+/// letzten Ladeauftrag gesetzte Wert gilt, und Anzeige = Speicher.
+#[test]
+fn zufall_laden_und_verstellen() {
+    let ids = [
+        (PersistenceId::Bugs, [1.0, 1.1, 1.3, 1.5]),
+        (PersistenceId::McCready, [0.5, 1.0, 2.0, 3.0]),
+        (PersistenceId::PilotWeight, [70.0, 80.0, 90.0, 100.0]),
+        (PersistenceId::EmptyMass, [300.0, 310.0, 320.0, 330.0]),
+        (PersistenceId::CenterFrequency, [600.0, 700.0, 800.0, 900.0]),
+        (PersistenceId::TcClimbRate, [10.0, 20.0, 25.0, 30.0]),
+    ];
+    let mut falsch = vec![];
+    let runden = 600;
+    for saat in 1..=runden {
+        let mut rng = Rng(saat * 7919);
+        for _ in 0..5 {
+            rng.next();
+        }
+        let chip = leerer_chip();
+        let mut g = drei_profile(&chip);
+        let mut log = vec![];
+        for _ in 0..rng.below(8) + 2 {
+            if rng.below(2) == 0 {
+                let a = ART[rng.below(5) as usize];
+                neu_laden(&mut g, a);
+                log.push(a.to_string());
+            } else {
+                let (id, w) = ids[rng.below(6) as usize];
+                let w = w[rng.below(4) as usize];
+                g.setze(id, w, Echo::NmeaAndCan);
+                log.push(format!("{id:?}={w}"));
+            }
+            let p = [0, 1, 5, 30, 100, 300, 499, 500, 501, 700][rng.below(10) as usize];
+            g.warte(p);
+            log.push(format!("+{p}"));
+        }
+        g.warte(4000);
+        let da = g.einstellungen();
+        let n = Geraet::start(&chip);
+        let neu = n.einstellungen();
+        if da != neu {
+            let d: Vec<_> = da.iter().zip(&neu).filter(|(a, b)| a != b).collect();
+            falsch.push(format!("{saat} {log:?} {d:?}"));
+        }
+    }
+    assert!(
+        falsch.is_empty(),
+        "{} von {runden}: {:#?}",
+        falsch.len(),
+        &falsch[..falsch.len().min(4)]
+    );
+}
+
+/// Vereinsmodus, neuer Tag kommt mitten im Laden, das unterschiedlich lange dauert
+#[test]
+fn neuer_tag_waehrend_langsamem_laden() {
+    let mut falsch = vec![];
+    for extra in [0, 300, 600, 900, 1200, 2000, 4000] {
+        let chip = leerer_chip();
+        let mut g = verein(&chip);
+        g.wechsle(2);
+        g.frei = g.uhr + extra;
+        for _ in 0..100 {
+            g.warte(100);
+            g.am_boden(27);
+        }
+        g.warte(3000);
+        let n = Geraet::start(&chip);
+        if n.cm.config.user_profile != 1 || n.cm.glider_data.bugs() != 1.05 {
+            falsch.push((extra, n.cm.config.user_profile, n.cm.glider_data.bugs()));
+        }
+    }
+    assert!(falsch.is_empty(), "(ms, Profil, Mücken) {falsch:?}");
+}
+
+/// Neun verschiedene Werte während des Ladens
+#[test]
+fn neun_werte_waehrend_des_ladens() {
+    use PersistenceId as P;
+    let chip = leerer_chip();
+    let mut g = drei_profile(&chip);
+    g.wechsle(1);
+    for (id, w) in [
+        (P::PilotWeight, 88.0),
+        (P::CenterFrequency, 700.0),
+        (P::BatteryGood, 12.0),
+        (P::BatteryLow, 11.0),
+        (P::McCready, 1.5),
+        (P::SoundSpreading, 1.5),
+        (P::EmptyMass, 311.0),
+        (P::TcClimbRate, 20.0),
+        (P::Bugs, 1.4),
+    ] {
+        g.setze(id, w, Echo::None);
+    }
+    g.warte(3000);
+    let da = g.cm.glider_data.bugs();
+    assert_eq!((da, Geraet::start(&chip).cm.glider_data.bugs()), (1.4, 1.4));
+}
+
+const ART: [&str; 5] = ["wechsel1", "wechsel2", "wechsel0", "loeschen", "standard"];
+fn neu_laden(g: &mut Geraet, art: &str) {
+    match art {
+        "wechsel1" => g.wechsle(1),
+        "wechsel2" => g.wechsle(2),
+        "wechsel0" => g.wechsle(0),
+        "loeschen" => persist::delete_config(&mut g.cm, &mut g.cc),
+        "werk" => persist::factory_reset(&mut g.cm, &mut g.cc),
+        _ => persist::restore_stanard_proflile(&mut g.cm, &mut g.cc),
+    }
+}
+
+/// Ein gesendeter Fernwert darf bei späterem Speichern nicht noch einmal hinausgehen, und ein
+/// eben gesetzter geht vor dem Profilwechsel mit seinem Wert hinaus
+#[test]
+fn fernwert_vor_dem_wechsel_und_nur_einmal() {
+    use corelib::{editable::Content, CanConfigId, RemoteConfig};
+    let id = CanConfigId::SensTiltRoll;
+    let mut g = drei_profile(&leerer_chip());
+    g.cm.control.editor.content = Content::F32(Some(2.0));
+    let frame = g.cm.can_frame_remote_config(id, RemoteConfig::Set);
+    let soll = format!("{:?}", frame.unwrap());
+    g.gesendet.clear();
+    persist::send_can_config_frame(&mut g.cm, &mut g.cc, id, RemoteConfig::Set);
+    g.wechsle(1);
+    g.warte(3000);
+    g.cm.control.editor.content = Content::F32(Some(2.0));
+    g.setze(PersistenceId::Bugs, 1.2, Echo::None);
+    g.warte(1500);
+    let n = g.gesendet.iter();
+    assert_eq!(n.filter(|f| format!("{f:?}") == soll).count(), 1);
+}
+
+/// Die Auftragsnummer läuft nach 255 über; 0 gehört dem Laden beim Einschalten
+#[test]
+fn ladenummer_laeuft_ohne_null_ueber() {
+    let mut g = drei_profile(&leerer_chip());
+    let mut nummern = HashSet::new();
+    for i in 0..600 {
+        persist::user_profile(&mut g.cm, &mut g.cc);
+        while let Some(e) = g.idle.dequeue() {
+            if let IdleEvent::RestoreEepromItems(n) = e {
+                assert_ne!(n, 0, "Wechsel {i}");
+                nummern.insert(n);
+            }
+        }
+    }
+    assert_eq!(nummern.len(), 255);
+}
+
+/// Den Anteil am Ballast kann das Gerät erst umrechnen, wenn das Muster geladen ist
+#[test]
+fn ballastanteil_waehrend_des_ladens_rechnet_nicht_mit_fremdem_muster() {
+    let mit = (0..100).find(|i| polar_store::from_raw_idx(*i).max_ballast >= 200.0);
+    let mut falsch = vec![];
+    for abstand in (0..600).step_by(5) {
+        for weg in ["nmea", "can"] {
+            let mut g = drei_profile(&leerer_chip());
+            let v = Variant::I32(mit.unwrap() as i32);
+            persist::persist_set(&mut g.cc, &mut g.cm, v, PersistenceId::Glider, Echo::None);
+            g.warte(1500);
+            g.setze(PersistenceId::WaterBallast, 100.0, Echo::None);
+            g.warte(1500);
+            g.wechsle(0);
+            g.warte(3000);
+            let vorher = g.cm.glider_data.water_ballast.to_kg();
+            let voll = g.cm.glider_data.basic_glider_data.max_ballast;
+            g.wechsle(0);
+            g.warte(abstand);
+            anteil(&mut g, weg);
+            g.warte(3000);
+            let da = g.cm.glider_data.water_ballast.to_kg();
+            if (da - vorher).abs() > 0.5 && (da - voll / 2.0).abs() > 0.5 {
+                falsch.push((weg, abstand, da));
+            }
+        }
+    }
+    assert!(falsch.is_empty(), "{falsch:?}");
+}
+
+/// Schickt „Ballast = 50 % des Höchstwerts“
+fn anteil(g: &mut Geraet, weg: &str) {
+    if weg == "nmea" {
+        let satz = "PLARS,H,BAL,0.50";
+        let summe = satz.bytes().fold(0, |s, b| s ^ b);
+        let z = format!("${satz}*{summe:02X}\r\n");
+        g.cc.nmea_recv_slice(&mut g.cm, z.as_bytes());
+    } else {
+        let id = CanConfigId::WaterBallastFraction as u16;
+        g.can_wert(id, 0.5);
+    }
+}
+
+/// Die Filterzeiten gehören zum Profil: Ohne eigenen Wert gilt der Standard, nicht der des
+/// vorigen Profils
+#[test]
+fn filterzeiten_gelten_nach_dem_laden() {
+    // Anzeige eine Sekunde nach einem Sprung von 0 auf 3 m/s
+    let sprung = |g: &mut Geraet| {
+        for i in 0..90_000 {
+            g.cm.sensor.climb_rate = if i < 89_000 { 0.0.m_s() } else { 3.0.m_s() };
+            g.warte(1);
+        }
+        let c = &g.cm.calculated;
+        (c.av2_climb_rate.to_m_s(), c.av_speed_to_fly.to_m_s())
+    };
+    for art in ["loeschen", "werk", "wechsel1"] {
+        let chip = leerer_chip();
+        let mut g = drei_profile(&chip);
+        g.setze(PersistenceId::TcClimbRate, 120.0, Echo::None);
+        g.setze(PersistenceId::TcSpeedToFly, 60.0, Echo::None);
+        g.warte(1500);
+        neu_laden(&mut g, art);
+        g.warte(3000);
+        let (da, neu) = (sprung(&mut g), sprung(&mut Geraet::start(&chip)));
+        assert!(neu.0 > 0.02, "Sprung nicht angekommen: {neu:?}");
+        assert!((da.0 - neu.0).abs() < 0.002, "{art}: {da:?} {neu:?}");
+        assert!((da.1 - neu.1).abs() < 0.02, "{art}: {da:?} {neu:?}");
+    }
+}
+
+/// Ballast über CAN: während des Ladens gilt der Höchstwert des Musters noch nicht
+#[test]
+fn ballast_ueber_can_waehrend_des_ladens() {
+    let mit = (0..100).find(|i| polar_store::from_raw_idx(*i).max_ballast >= 200.0);
+    let mut falsch = vec![];
+    for abstand in (0..600).step_by(5) {
+        let chip = leerer_chip();
+        let mut g = drei_profile(&chip);
+        let v = Variant::I32(mit.unwrap() as i32);
+        persist::persist_set(&mut g.cc, &mut g.cm, v, PersistenceId::Glider, Echo::None);
+        g.warte(1500);
+        g.wechsle(1);
+        g.warte(abstand);
+        g.can_wert(CanConfigId::WaterBallast as u16, 190.0);
+        g.can_wert(CanConfigId::WaterBallast as u16, 9000.0); // Unsinn bleibt draußen
+        g.warte(3000);
+        let da = g.cm.glider_data.water_ballast.to_kg();
+        let neu = Geraet::start(&chip).cm.glider_data.water_ballast.to_kg();
+        if (da, neu) != (190.0, 190.0) {
+            falsch.push((abstand, da, neu));
+        }
+    }
+    assert!(falsch.is_empty(), "{falsch:?}");
+}
+
+/// Weitere Proben rund um das Neuladen der Einstellungen
+mod neuladen;
