@@ -1,12 +1,12 @@
 use crate::{
-    driver::{DevDuration, DevInstant},
+    driver::DevInstant,
     Display,
 };
 use corelib::*;
 
 pub struct DevView {
     core_view: CoreView<Display>,
-    next_wake_up: DevInstant,
+    frame_pacer: FramePacer,
 }
 
 impl DevView {
@@ -14,17 +14,17 @@ impl DevView {
         let core_view = CoreView::new(display, core_model);
         DevView {
             core_view,
-            next_wake_up: DevInstant::from_ticks(0),
+            frame_pacer: FramePacer::new(0, FRAME_RATE),
         }
     }
 
-    pub fn wake_up_at(&mut self) -> DevInstant {
-        self.next_wake_up += DevDuration::millis((1000 / FRAME_RATE) as u64);
-        self.next_wake_up
+    /// Start of the next frame, `now` is the time after drawing (1 tick = 1 µs)
+    pub fn wake_up_at(&mut self, now: DevInstant) -> DevInstant {
+        DevInstant::from_ticks(self.frame_pacer.next(now.ticks()))
     }
 
     pub fn setup_timer(&mut self, now: DevInstant) {
-        self.next_wake_up = now;
+        self.frame_pacer = FramePacer::new(now.ticks(), FRAME_RATE);
     }
 
     pub fn core(&mut self) -> &mut CoreView<Display> {

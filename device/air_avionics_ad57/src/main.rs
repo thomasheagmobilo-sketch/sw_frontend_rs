@@ -256,7 +256,7 @@ mod app {
         });
         let _ = view.core().draw();
 
-        let wake_up_at = view.wake_up_at();
+        let wake_up_at = view.wake_up_at(app::monotonics::now());
         task_view::spawn_at(wake_up_at).unwrap();
 
         cx.shared

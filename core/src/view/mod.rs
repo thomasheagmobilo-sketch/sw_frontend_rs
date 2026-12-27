@@ -27,7 +27,7 @@ use crate::{
 #[cfg(debug_assertions)]
 pub const FRAME_RATE: u32 = 10;
 
-// Release build runs at 30 Hz
+// Release build runs at 20 Hz
 #[cfg(not(debug_assertions))]
 pub const FRAME_RATE: u32 = 20;
 

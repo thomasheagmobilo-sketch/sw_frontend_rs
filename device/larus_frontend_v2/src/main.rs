@@ -247,7 +247,7 @@ mod app {
         let _ = view.core().draw();
         view.core().display.show();
 
-        let wake_up_at = view.wake_up_at();
+        let wake_up_at = view.wake_up_at(app::monotonics::now());
         task_view::spawn_at(wake_up_at).unwrap();
 
         task_end!(cx, Task::View);
