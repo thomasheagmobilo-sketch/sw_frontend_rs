@@ -102,6 +102,11 @@ pub struct CoreController {
     club_reset_pending: bool,
     /// Vereinsmodus: in diesem Einschaltvorgang wurde bereits zurückgesetzt
     club_reset_done: bool,
+    /// Nummer des letzten Auftrags, die Einstellungen neu zu laden
+    reload_number: u8,
+    /// Größer 0: Das Laden läuft noch. Zählt in Schritten der Speicher-Wartezeit herunter, damit
+    /// ein verlorener Auftrag das Speichern nicht für immer aufhält.
+    reload_wait: u8,
     queue_to_idle_task: PIdleEvents,
     queue_from_idle_task: CPersistenceItems,
     p_tx_frames: PTxFrames<MAX_TX_FRAMES>,
@@ -156,6 +161,8 @@ impl CoreController {
             remote_get_id: None,
             club_reset_pending: false,
             club_reset_done: false,
+            reload_number: 0,
+            reload_wait: 0,
             queue_to_idle_task,
             queue_from_idle_task,
             p_tx_frames,
@@ -197,8 +204,12 @@ impl CoreController {
         }
         // Check queue everey time, tick_1ms is called
         if let Some(item) = self.queue_from_idle_task.dequeue() {
-            // silently ignores values like NAN, is_subnormal etc
-            let _ = persist::restore_item(self, cm, item);
+            if item.id == PersistenceId::LastItem {
+                persist::settings_loaded(self, cm, item.to_u8());
+            } else {
+                // silently ignores values like NAN, is_subnormal etc
+                let _ = persist::restore_item(self, cm, item);
+            }
         }
         recalc
     }

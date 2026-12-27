@@ -232,6 +232,10 @@ impl Frontend {
                 p_persistence_items.enqueue(item).unwrap();
                 eeprom_init_items.push_back(item);
             }
+            while !p_persistence_items.ready() {
+                cc.tick_1ms(millis().wrapping_sub(start_time), &mut cm);
+            }
+            p_persistence_items.enqueue(PersistenceItem::loaded(0)).unwrap();
         
             let outputs_ = Outputs::new();
             let mut can_reader = CanReader::new("127.0.0.1:5005");
@@ -389,7 +393,7 @@ impl Frontend {
                         IdleEvent::ClearEepromItems(items_list) => {
                             let _ = eeprom.delete_items_list(items_list);
                         }
-                        IdleEvent::RestoreEepromItems => {
+                        IdleEvent::RestoreEepromItems(number) => {
                             for item in eeprom.iter_over(EepromTopic::ConfigValues) {
                                 if !p_persistence_items.ready() {
                                     cc.tick_1ms(millis().wrapping_sub(start_time), &mut cm);
@@ -397,6 +401,10 @@ impl Frontend {
                                 p_persistence_items.enqueue(item).unwrap();
                                 eeprom_init_items.push_back(item);
                             }
+                            while !p_persistence_items.ready() {
+                                cc.tick_1ms(millis().wrapping_sub(start_time), &mut cm);
+                            }
+                            p_persistence_items.enqueue(PersistenceItem::loaded(number)).unwrap();
                         }
                         IdleEvent::RestoreToSandardProfile => {
                             let _ = eeprom.restore_standard(&mut || ());

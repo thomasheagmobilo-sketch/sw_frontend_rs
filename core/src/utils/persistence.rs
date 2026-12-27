@@ -87,6 +87,11 @@ impl PersistenceItem {
         }
     }
 
+    /// Endmarke nach dem Laden aller Einstellungen, siehe `IdleEvent::RestoreEepromItems`
+    pub fn loaded(number: u8) -> Self {
+        Self::from_u8(PersistenceId::LastItem, number)
+    }
+
     pub fn from_u8(id: PersistenceId, value: u8) -> Self {
         PersistenceItem {
             id,

@@ -6,7 +6,7 @@ use crate::{
     driver::{delay_ms, QEvents, Storage},
     install_and_restart, update_available, ResetWatch,
 };
-use corelib::{CIdleEvents, DeviceEvent, Eeprom, Event, IdleEvent, PPersistenceItems, ALL_TASKS_ALIVE};
+use corelib::{CIdleEvents, DeviceEvent, Eeprom, Event, IdleEvent, PPersistenceItems, PersistenceItem, ALL_TASKS_ALIVE};
 
 pub struct IdleLoop {
     eeprom: Option<Eeprom<Storage>>,
@@ -24,7 +24,15 @@ impl IdleLoop {
         q_events: &'static QEvents,
         mut watchdog: IndependentWatchdog,
     ) -> Self {
-        if let Some(version) = update_available() {
+        let update = update_available();
+
+        // Init reset watch and create entry in PANIC.LOG if watchdog reset. Erst nach der Suche:
+        // Scheitert das Schreiben (Karte voll oder schreibgeschützt), hält embedded-sdmmc die Datei
+        // offen, und ein Update auf der Karte würde nicht mehr gefunden. Vor dem Wachhund: Eine
+        // gestörte Karte braucht länger als eine Sekunde.
+        ResetWatch::new();
+
+        if let Some(version) = update {
             // When software update is on the way, no watchdog is used
             let event = Event::DeviceItem(DeviceEvent::FwAvailable(version));
             let _ = q_events.enqueue(event);
@@ -51,23 +59,28 @@ impl IdleLoop {
         }
     }
 
+    fn send_item(queue: &mut PPersistenceItems, item: PersistenceItem) {
+        while !queue.ready() {
+            // wait for space in Queue
+            rtic::export::wfi()
+        }
+        let _ = queue.enqueue(item);
+    }
+
     pub fn idle_loop(&mut self) -> ! {
 
-        let mut restore_eeprom_items = true;
+        let mut restore_eeprom_items = Some(0);
         loop {
 
-            if restore_eeprom_items {
+            if let Some(number) = restore_eeprom_items.take() {
                 // load all PersistencItems from eeprom and push the to application
                 if let Some(eeprom) = self.eeprom.as_mut() {
                     for item in eeprom.iter_over(corelib::EepromTopic::ConfigValues) {
-                        while !self.queue_from_idle_task.ready() {
-                            // wait for space in Queue
-                            rtic::export::wfi()
-                        }
-                        let _ = self.queue_from_idle_task.enqueue(item);
+                        Self::send_item(&mut self.queue_from_idle_task, item);
                     }
                 }
-                restore_eeprom_items = false;
+                // Auch ohne EEPROM: Der Regler wartet auf diese Meldung
+                Self::send_item(&mut self.queue_from_idle_task, PersistenceItem::loaded(number));
             }
 
             self.feed_the_dog();
@@ -89,7 +102,7 @@ impl IdleLoop {
                             let _ = eeprom.delete_items_list_retry(items_list, &mut || watchdog.feed());
                         }
                     }
-                    IdleEvent::RestoreEepromItems => restore_eeprom_items = true,
+                    IdleEvent::RestoreEepromItems(number) => restore_eeprom_items = Some(number),
                     IdleEvent::RestoreToSandardProfile => {
                         if let Some(eeprom) = self.eeprom.as_mut() {
                             let watchdog = &mut self.watchdog;
@@ -113,6 +126,8 @@ impl IdleLoop {
                     }
                     IdleEvent::ResetDevice(_reason) => {
                         trace!("Reset Device");
+                        // Mit wartendem Update läuft der Wachhund noch nicht
+                        self.watchdog.start(1000.millis());
                         loop {} // Wait until watchdog reset the device
                     }
                     IdleEvent::Output1(_) | IdleEvent::Output2(_) => (),

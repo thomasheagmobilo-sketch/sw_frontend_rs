@@ -4,7 +4,7 @@
 
 use corelib::*;
 use heapless::spsc::Queue;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 pub const SW_VERSION: SwVersion = SwVersion {
@@ -22,6 +22,10 @@ mod dev_const;
 const WFI: &str = "wfi";
 thread_local! {
     static WRITE_FAILS: Cell<u32> = const { Cell::new(0) };
+    static ABLAUF: RefCell<Vec<&'static str>> = const { RefCell::new(vec![]) };
+    static REGLER: RefCell<Option<Box<dyn FnMut() -> bool>>> = const { RefCell::new(None) };
+    static HUND_BEISST: Cell<bool> = const { Cell::new(false) };
+    static UPDATE: Cell<bool> = const { Cell::new(false) };
     static FED: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -53,10 +57,14 @@ pub mod driver {
 }
 pub fn install_and_restart() {}
 pub fn update_available() -> Option<SwVersion> {
-    None
+    ABLAUF.with(|a| a.borrow_mut().push("suche"));
+    UPDATE.with(|u| u.get()).then_some(SW_VERSION)
 }
 pub struct ResetWatch;
 impl ResetWatch {
+    pub fn new() {
+        ABLAUF.with(|a| a.borrow_mut().push("log"));
+    }
     pub fn init() -> Option<&'static mut ResetWatch> {
         None
     }
@@ -85,7 +93,12 @@ mod idle {
         pub mod watchdog {
             pub struct IndependentWatchdog;
             impl IndependentWatchdog {
-                pub fn start(&mut self, _ms: u32) {}
+                pub fn start(&mut self, _ms: u32) {
+                    if crate::HUND_BEISST.with(|h| h.get()) {
+                        std::panic::panic_any(crate::WFI)
+                    }
+                    crate::ABLAUF.with(|a| a.borrow_mut().push("hund"));
+                }
                 pub fn feed(&mut self) {
                     crate::FED.with(|f| f.set(f.get() + 1));
                 }
@@ -95,7 +108,11 @@ mod idle {
     mod rtic {
         pub mod export {
             pub fn wfi() {
-                std::panic::panic_any(crate::WFI)
+                // Mit Regler: Die Hauptschleife läuft weiter, solange er `true` liefert
+                let weiter = crate::REGLER.with(|r| r.borrow_mut().as_mut().is_some_and(|f| f()));
+                if !weiter {
+                    std::panic::panic_any(crate::WFI)
+                }
             }
         }
     }
@@ -294,8 +311,75 @@ fn n10_ohne_eeprom_laeuft_das_geraet_weiter() {
     let item = PersistenceItem::from_u8(PersistenceId::Volume, 7);
     r.cc.send_idle_event(IdleEvent::SetEepromItem(item));
     r.cc.send_idle_event(IdleEvent::ClearEepromItems(&[PersistenceId::Volume]));
-    r.cc.send_idle_event(IdleEvent::RestoreEepromItems);
+    r.cc.send_idle_event(IdleEvent::RestoreEepromItems(0));
     r.cc.send_idle_event(IdleEvent::RestoreToSandardProfile);
     assert_eq!(run_idle(&mut r.idle), Ok(()));
     r.run_ms(2000);
+}
+
+/// Ein gescheiterter Eintrag in PANIC.LOG hält die Karte belegt: Erst nach dem Update suchen, dann
+/// schreiben, und erst danach den Wachhund starten (eine gestörte Karte braucht über eine Sekunde).
+/// Mit wartendem Update läuft kein Wachhund.
+#[test]
+fn start_sucht_zuerst_das_update() {
+    quiet();
+    let ablauf = || ABLAUF.with(|a| a.take());
+    let _r = rig();
+    assert_eq!(ablauf(), ["suche", "log", "hund"]);
+    UPDATE.with(|u| u.set(true));
+    let _r = rig();
+    assert_eq!(ablauf(), ["suche", "log"]);
+}
+
+/// Auch ohne EEPROM meldet die Hauptschleife das Ende des Ladens, und zwar mit der Nummer des
+/// letzten Auftrags. Sonst hielte der Regler das Speichern auf.
+#[test]
+fn ende_des_ladens_wird_gemeldet() {
+    quiet();
+    for leer in [false, true] {
+        let r = if leer { rig_with(None) } else { rig() };
+        let Rig {
+            mut cm,
+            mut cc,
+            mut idle,
+            ..
+        } = r;
+        let mut ms = 0u16;
+        REGLER.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move || {
+                ms += 1;
+                cc.tick_1ms(ms, &mut cm);
+                if ms == 500 {
+                    persist::user_profile(&mut cm, &mut cc);
+                    let wert = Variant::F32(1.3);
+                    persist::persist_set(&mut cc, &mut cm, wert, PersistenceId::Bugs, Echo::Nmea);
+                }
+                if ms == 1500 {
+                    assert!(cc.pers_vals.is_empty(), "leer: {leer}");
+                    assert_eq!(cm.glider_data.bugs(), 1.3);
+                }
+                ms < 1500
+            }))
+        });
+        let ende = run_idle(&mut idle);
+        REGLER.with(|f| f.take());
+        assert_eq!(ende, Ok(()));
+    }
+}
+
+/// Mit wartendem Update läuft kein Wachhund: Ein verlangter Neustart muss ihn erst starten, sonst
+/// steht das Gerät für immer.
+#[test]
+fn neustart_auch_mit_wartendem_update() {
+    quiet();
+    let (fertig, warte) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        UPDATE.with(|u| u.set(true));
+        let mut r = rig();
+        HUND_BEISST.with(|h| h.set(true));
+        r.cc.send_idle_event(IdleEvent::ResetDevice(ResetReason::DoUpdate));
+        let _ = fertig.send(run_idle(&mut r.idle));
+    });
+    let ende = warte.recv_timeout(std::time::Duration::from_secs(20));
+    assert_eq!(ende, Ok(Ok(())), "kein Neustart");
 }

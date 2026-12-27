@@ -207,9 +207,6 @@ pub fn hw_init(
         // Init filesystem if sdcard available
         let _ = FileSys::new(device.SDIO, &clocks, sdio_pins);
 
-        // Init reset watch and create entry in PANIC.LOG if watchdog reset
-        ResetWatch::new();
-
         IdleLoop::new(
             eeprom, 
             c_idle_events, 

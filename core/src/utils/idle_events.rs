@@ -4,9 +4,9 @@ use heapless::spsc::{Consumer, Producer, Queue};
 
 /// Alle Tasks leben: Die Hauptschleife darf den Wachhund füttern.
 ///
-/// Bewusst kein `IdleEvent`. Die Meldung kommt jede Millisekunde und füllte die Warteschlange,
-/// sobald die Hauptschleife auf das EEPROM wartete (10 ms je Seite); Aufträge wie der
-/// Profilwechsel gingen dann verloren.
+/// Gemeldet wird, sobald sich jeder Task seit der letzten Meldung einmal gerührt hat. Bewusst kein
+/// `IdleEvent`: Die Meldungen füllten die Warteschlange, sobald die Hauptschleife auf das EEPROM
+/// wartete (10 ms je Seite); Aufträge wie der Profilwechsel gingen dann verloren.
 pub struct AliveFlag(AtomicBool);
 
 pub static ALL_TASKS_ALIVE: AliveFlag = AliveFlag(AtomicBool::new(false));
@@ -25,7 +25,9 @@ impl AliveFlag {
 pub enum IdleEvent {
     SetEepromItem(PersistenceItem),
     ClearEepromItems(&'static [PersistenceId]),
-    RestoreEepromItems,
+    /// Alle Einstellungen laden. Danach schickt die Hauptschleife `PersistenceItem::loaded` mit
+    /// derselben Nummer. Die Nummer 0 gehört dem Laden beim Einschalten.
+    RestoreEepromItems(u8),
     RestoreToSandardProfile,
     SetGain(u8),
     DateTime(DateTime),

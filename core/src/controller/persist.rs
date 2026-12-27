@@ -463,7 +463,7 @@ fn limit_water_ballast(cm: &CoreModel, item: PersistenceItem) -> PersistenceItem
 /// Muster geladen). Nicht bei offenem Editor: Der stellt jedes Muster beim Blättern sofort ein,
 /// auch solche ohne Ballast; der Ballast des Piloten ginge sonst verloren.
 pub fn limit_restored_ballast(cc: &mut CoreController, cm: &mut CoreModel) {
-    if cm.control.editor.active {
+    if cm.control.editor.active || cc.reload_wait > 0 {
         return;
     }
     let ballast = cm.glider_data.water_ballast.to_kg();
@@ -578,16 +578,14 @@ pub fn send_can_test_func(cc: &mut CoreController, no: u8) {
 pub fn delete_config(cm: &mut CoreModel, cc: &mut CoreController) {
     store_before_reload(cm, cc);
     cc.send_idle_event(IdleEvent::ClearEepromItems(DELETE_CONFIG_LIST));
-    cc.send_idle_event(IdleEvent::RestoreEepromItems);
-    cm.reset();
+    reload(cm, cc);
 }
 
 pub fn factory_reset(cm: &mut CoreModel, cc: &mut CoreController) {
     store_before_reload(cm, cc);
     let item = PersistenceItem::from_i8(PersistenceId::DeleteAll, 0);
     cc.send_idle_event(IdleEvent::SetEepromItem(item));
-    cc.send_idle_event(IdleEvent::RestoreEepromItems);
-    cm.reset();
+    reload(cm, cc);
 }
 
 pub fn user_profile(cm: &mut CoreModel, cc: &mut CoreController) {
@@ -596,15 +594,13 @@ pub fn user_profile(cm: &mut CoreModel, cc: &mut CoreController) {
     cc.send_idle_event(IdleEvent::SetEepromItem(item));
     let item = PersistenceItem::from_bool(PersistenceId::ClubMode, cm.config.club_mode);
     cc.send_idle_event(IdleEvent::SetEepromItem(item));
-    cc.send_idle_event(IdleEvent::RestoreEepromItems);
-    cm.reset();
+    reload(cm, cc);
 }
 
 pub fn restore_stanard_proflile(cm: &mut CoreModel, cc: &mut CoreController) {
     store_before_reload(cm, cc);
     cc.send_idle_event(IdleEvent::RestoreToSandardProfile);
-    cc.send_idle_event(IdleEvent::RestoreEepromItems);
-    cm.reset();
+    reload(cm, cc);
 }
 
 /// Im Vereinsmodus wird bei neuem Tag auf das Standardprofil zurückgesetzt, aber nur
@@ -649,30 +645,63 @@ pub fn set_date_time(cm: &mut CoreModel, cc: &mut CoreController, date_time: Dat
         let data = new_date.as_array_4u8();
         let item = PersistenceItem::from_array_4u8(PersistenceId::Date, data);
         cc.send_idle_event(IdleEvent::SetEepromItem(item));
-        cc.send_idle_event(IdleEvent::RestoreEepromItems);
-        cm.reset();
+        reload(cm, cc);
     }
 }
 
 /// Vor Profilwechsel und Zurücksetzen: Noch wartende Werte gehören zum alten Profil und würden
 /// sonst erst danach, also ins neue Profil, geschrieben.
-///
-/// Die NMEA-Meldungen warten dagegen, bis die neuen Werte geladen sind. Sie lesen den Wert erst
-/// beim Senden und würden sonst den Standardwert melden, der bis dahin gilt.
 fn store_before_reload(cm: &mut CoreModel, cc: &mut CoreController) {
-    store_eeprom_and_remote(cm, cc);
-    if !cc.nmea_vals.is_empty() {
-        cc.scheduler.after(
-            crate::Timer::PersistSetting,
-            (2 * PERSISTENCE_TIMEOUT).millis(),
-        );
+    send_remote_value(cm, cc);
+    store_eeprom(cc);
+}
+
+/// So oft wird das Speichern höchstens um PERSISTENCE_TIMEOUT verschoben (zusammen 10 s). Das
+/// Kopieren des Standardprofils und das Laden dauern auch mit Wiederholungen nicht so lange.
+const RELOAD_WAIT: u8 = 20;
+
+/// Standardwerte einstellen und die Einstellungen neu aus dem EEPROM laden lassen
+fn reload(cm: &mut CoreModel, cc: &mut CoreController) {
+    // 0 gehört dem Laden beim Einschalten
+    cc.reload_number = cc.reload_number.wrapping_add(1).max(1);
+    cc.reload_wait = RELOAD_WAIT;
+    cc.send_idle_event(IdleEvent::RestoreEepromItems(cc.reload_number));
+    cm.reset();
+    cc.scheduler
+        .after(crate::Timer::PersistSetting, PERSISTENCE_TIMEOUT.millis());
+}
+
+/// Die Hauptschleife hat alle Einstellungen des Auftrags `number` geschickt
+pub(super) fn settings_loaded(cc: &mut CoreController, cm: &mut CoreModel, number: u8) {
+    if number != cc.reload_number {
+        // Inzwischen wurde erneut gewechselt: Reste des übersprungenen Profils verwerfen
+        cm.reset();
+        return;
+    }
+    cc.reload_wait = 0;
+    // Was während des Ladens verstellt wurde, hat der geladene Wert überschrieben. In der
+    // Reihenfolge der Eingabe: Eigene Polarenwerte stehen immer hinter dem Muster (persist_set).
+    let mut items = Vec::<PersistenceItem, MAX_PERS_IDS>::new();
+    items.extend(cc.pers_vals.values().copied());
+    for item in items {
+        let _ = restore_item(cc, cm, item);
     }
 }
 
 // This function is called by Timer::PersistSetting after a short period to avoid
 // flooting EEPROM and NMEA Interface with to much data
 pub fn store_persistence_ids(cm: &mut CoreModel, cc: &mut CoreController) {
-    store_eeprom_and_remote(cm, cc);
+    send_remote_value(cm, cc);
+
+    // Solange geladen wird, gilt noch der Standardwert oder ein Wert, den das Laden gleich
+    // überschreibt: weder speichern noch über NMEA melden.
+    cc.reload_wait = cc.reload_wait.saturating_sub(1);
+    if cc.reload_wait > 0 {
+        cc.scheduler
+            .after(crate::Timer::PersistSetting, PERSISTENCE_TIMEOUT.millis());
+        return;
+    }
+    store_eeprom(cc);
 
     let mut ids = Vec::<PersistenceId, MAX_PERS_IDS>::new();
     // We must first copy the ids into a Vec, because we can't borrow cc twice
@@ -686,7 +715,7 @@ pub fn store_persistence_ids(cm: &mut CoreModel, cc: &mut CoreController) {
     }
 }
 
-fn store_eeprom_and_remote(cm: &mut CoreModel, cc: &mut CoreController) {
+fn store_eeprom(cc: &mut CoreController) {
     let mut items = Vec::<PersistenceItem, MAX_PERS_IDS>::new();
 
     // We must first copy the ids into a Vec, because we can't borrow cc twice
@@ -705,8 +734,10 @@ fn store_eeprom_and_remote(cm: &mut CoreModel, cc: &mut CoreController) {
         // Store data in EEPROM
         cc.send_idle_event(IdleEvent::SetEepromItem(item));
     }
+}
 
-    // send remote value if necessary
+/// send remote value if necessary
+fn send_remote_value(cm: &mut CoreModel, cc: &mut CoreController) {
     if let Some((config_id, get_set)) = cc.remote_val {
         let frame = cm.can_frame_remote_config(config_id, get_set);
         if let Some(frame) = frame {

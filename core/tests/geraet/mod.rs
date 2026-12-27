@@ -71,6 +71,10 @@ struct Geraet {
     uhr: u32,
     frei: u32,
     laden: Vec<PersistenceItem>,
+    /// Über CAN gesendet
+    gesendet: Vec<Frame>,
+    /// Aufträge zum Neuladen gehen verloren (volle Warteschlange)
+    laden_verloren: bool,
     neustart: bool,
 }
 
@@ -98,14 +102,17 @@ impl Geraet {
             uhr: 0,
             frei: 0,
             laden: vec![],
+            gesendet: vec![],
+            laden_verloren: false,
             neustart: false,
         };
-        g.lade();
+        g.lade(0);
         g.warte(300);
         g
     }
-    fn lade(&mut self) {
+    fn lade(&mut self, nummer: u8) {
         self.laden = self.eeprom.iter_over(EepromTopic::ConfigValues).collect();
+        self.laden.push(PersistenceItem::loaded(nummer));
         self.laden.reverse();
     }
     /// Ablauf der Hauptschleife (idle_loop.rs) und des 1-ms-Takts
@@ -124,7 +131,9 @@ impl Geraet {
                 let Some(e) = self.idle.dequeue() else { break };
                 self.auftrag(e);
             }
-            while self.tx.dequeue().is_some() {}
+            while let Some(f) = self.tx.dequeue() {
+                self.gesendet.push(f);
+            }
         }
     }
     fn auftrag(&mut self, e: IdleEvent) {
@@ -137,8 +146,9 @@ impl Geraet {
                 self.eeprom.delete_items_list_retry(l, &mut || ()).unwrap();
                 100
             }
-            IdleEvent::RestoreEepromItems => {
-                self.lade();
+            IdleEvent::RestoreEepromItems(_) if self.laden_verloren => 0,
+            IdleEvent::RestoreEepromItems(nummer) => {
+                self.lade(nummer);
                 50
             }
             IdleEvent::RestoreToSandardProfile => {
@@ -960,4 +970,175 @@ fn extremes_qnh_bleibt_erhalten() {
         g = Geraet::start(&chip);
         assert!((g.cm.sensor.pressure_altitude.qnh().to_hpa() - hpa).abs() < 0.1);
     }
+}
+
+/// Auch wenn während des Ladens weitere Werte eintreffen, meldet NMEA nie den Standardwert
+#[test]
+fn nmea_wartet_bis_alles_geladen_ist() {
+    use PersistenceId as P;
+    let mut falsch = vec![];
+    for abstand in (0..600).step_by(20) {
+        let mut g = drei_profile(&leerer_chip());
+        while g.cc.nmea_next(&mut g.cm).is_some() {}
+        for (id, w) in [
+            (P::PilotWeight, 88.0),
+            (P::CenterFrequency, 700.0),
+            (P::BatteryGood, 12.0),
+            (P::BatteryLow, 11.0),
+            (P::McCready, 1.5),
+            (P::SoundSpreading, 1.5),
+        ] {
+            g.setze(id, w, Echo::None);
+        }
+        g.setze(P::Bugs, 1.3, Echo::Nmea);
+        persist::restore_stanard_proflile(&mut g.cm, &mut g.cc);
+        let mut aus = vec![];
+        for ms in 0..4000 {
+            if ms == abstand {
+                g.setze(P::VarioMode, 0.0, Echo::NmeaAndCan);
+            }
+            while let Some(s) = g.cc.nmea_next(&mut g.cm) {
+                let s = String::from_utf8_lossy(s).to_string();
+                if s.contains("BUGS") {
+                    aus.push(s);
+                }
+            }
+            g.warte(1);
+        }
+        if aus.len() != 1 || !aus[0].starts_with("$PLARS,L,BUGS,5*") {
+            falsch.push((abstand, aus));
+        }
+    }
+    assert!(falsch.is_empty(), "{falsch:?}");
+}
+
+/// Kurz nach dem Profilwechsel verstellt: Der neue Wert gilt sofort, bleibt und gehört zum neuen
+/// Profil. Das Laden darf ihn nicht überschreiben.
+#[test]
+fn verstellen_waehrend_das_profil_laedt() {
+    let mut falsch = vec![];
+    for abstand in (0..800).step_by(5) {
+        for standard in [false, true] {
+            let chip = leerer_chip();
+            let mut g = drei_profile(&chip);
+            if standard {
+                persist::restore_stanard_proflile(&mut g.cm, &mut g.cc);
+            } else {
+                g.wechsle(1);
+            }
+            g.warte(abstand);
+            g.setze(PersistenceId::Bugs, 1.4, Echo::None);
+            g.warte(3000);
+            let da = g.cm.glider_data.bugs();
+            g = Geraet::start(&chip);
+            let neu = g.cm.glider_data.bugs();
+            if (da, neu) != (1.4, 1.4) {
+                falsch.push((abstand, standard, da, neu));
+            }
+        }
+    }
+    assert!(falsch.is_empty(), "{falsch:?}");
+}
+
+/// Zwei Wechsel kurz hintereinander: Werte des übersprungenen Profils dürfen nicht hängen bleiben
+#[test]
+fn zwei_profilwechsel_kurz_hintereinander() {
+    let mut falsch = vec![];
+    for abstand in 0..150 {
+        let chip = leerer_chip();
+        let mut g = drei_profile(&chip);
+        g.setze(PersistenceId::McCready, 2.5, Echo::None); // nur in Profil 2 gespeichert
+        g.warte(1500);
+        g.wechsle(1);
+        g.warte(1500);
+        let mc = g.cm.config.mc_cready.to_m_s();
+        g.wechsle(2);
+        g.warte(abstand);
+        g.wechsle(1);
+        g.warte(3000);
+        let ist = (g.cm.config.mc_cready.to_m_s(), g.cm.glider_data.bugs());
+        if ist != (mc, 1.10) {
+            falsch.push((abstand, ist));
+        }
+    }
+    assert!(falsch.is_empty(), "{falsch:?}");
+}
+
+/// Die Einstellung der Sensorbox geht nach der Wartezeit genau einmal über CAN hinaus
+#[test]
+fn fernwert_wird_einmal_gesendet() {
+    use corelib::{editable::Content, CanConfigId, RemoteConfig};
+    let mut g = Geraet::start(&leerer_chip());
+    let id = CanConfigId::SensTiltRoll;
+    g.cm.control.editor.content = Content::F32(Some(2.0));
+    let soll = g.cm.can_frame_remote_config(id, RemoteConfig::Set).unwrap();
+    g.gesendet.clear();
+    persist::send_can_config_frame(&mut g.cm, &mut g.cc, id, RemoteConfig::Set);
+    let zahl = |g: &Geraet| {
+        let gleich = |f: &&Frame| format!("{f:?}") == format!("{soll:?}");
+        g.gesendet.iter().filter(gleich).count()
+    };
+    g.warte(300);
+    assert_eq!(zahl(&g), 0, "zu früh");
+    g.warte(3000);
+    assert_eq!(zahl(&g), 1);
+}
+
+/// Geht der Auftrag zum Neuladen verloren, läuft nach 10 s alles normal weiter. Bis dahin wird ein
+/// geladener Ballast nicht nach einem Muster begrenzt, das noch gar nicht geladen ist.
+#[test]
+fn verlorener_ladeauftrag_haelt_nichts_dauerhaft_auf() {
+    let chip = leerer_chip();
+    let mut g = Geraet::start(&chip);
+    g.warte(5000);
+    g.laden_verloren = true;
+    g.wechsle(0);
+    let max = g.cm.glider_data.basic_glider_data.max_ballast;
+    g.cm.glider_data.water_ballast = Mass::from_kg(max + 50.0);
+    g.warte(9000);
+    assert_eq!(g.cm.glider_data.water_ballast.to_kg(), max + 50.0);
+    g.warte(4000);
+    assert_eq!(g.cm.glider_data.water_ballast.to_kg(), max);
+
+    g.wechsle(0);
+    g.setze(PersistenceId::Bugs, 1.3, Echo::None);
+    g.warte(13_000);
+    assert_eq!(Geraet::start(&chip).cm.glider_data.bugs(), 1.3);
+}
+
+/// Während des Ladens Muster, Leermasse und Ballast verstellt: Das Muster setzt die ganze Polare
+/// und die Ballastgrenze, es muss also zuerst wieder gelten.
+#[test]
+fn muster_waehrend_des_ladens_verstellt() {
+    let grenze = |i: usize| polar_store::from_raw_idx(i).max_ballast;
+    let ohne = (0..100).find(|i| grenze(*i) == 0.0).unwrap();
+    let mit = (0..100).find(|i| grenze(*i) >= 150.0).unwrap();
+    let chip = leerer_chip();
+    let mut g = Geraet::start(&chip);
+    let muster = |g: &mut Geraet, i: usize| {
+        let wert = Variant::I32(i as i32);
+        persist::persist_set(
+            &mut g.cc,
+            &mut g.cm,
+            wert,
+            PersistenceId::Glider,
+            Echo::None,
+        );
+    };
+    muster(&mut g, ohne);
+    g.warte(1500);
+    g.wechsle(0);
+    g.cm.glider_data.basic_glider_data.max_ballast = 150.0;
+    g.setze(PersistenceId::WaterBallast, 120.0, Echo::None);
+    muster(&mut g, mit);
+    g.setze(PersistenceId::EmptyMass, 321.0, Echo::None);
+    let pruefe = |g: &Geraet| {
+        let d = &g.cm.glider_data;
+        assert_eq!(g.cm.config.glider_idx as usize, mit);
+        assert_eq!(d.basic_glider_data.empty_mass, 321.0);
+        assert_eq!(d.water_ballast.to_kg(), 120.0);
+    };
+    g.warte(3000);
+    pruefe(&g);
+    pruefe(&Geraet::start(&chip));
 }

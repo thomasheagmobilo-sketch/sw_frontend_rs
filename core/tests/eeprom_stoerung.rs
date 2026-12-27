@@ -15,6 +15,8 @@ struct Inhalt {
     strom: Option<usize>,
     /// So viele Schreibzugriffe in Folge scheitern, danach geht es wieder
     schreibfehler: usize,
+    /// So viele Schreibzugriffe gelingen noch, bevor `schreibfehler` beginnt
+    gut: usize,
 }
 
 #[derive(Clone)]
@@ -26,7 +28,9 @@ impl EepromTrait for Chip {
     }
     fn write_page(&mut self, a: u32, d: &[u8]) -> Result<(), CoreError> {
         let mut i = self.0.borrow_mut();
-        if i.schreibfehler > 0 {
+        if i.gut > 0 {
+            i.gut -= 1;
+        } else if i.schreibfehler > 0 {
             i.schreibfehler -= 1;
             return Err(CoreError::EepromOrI2c1);
         }
@@ -185,4 +189,35 @@ fn schreibfehler_werden_wiederholt() {
         e.restore_standard(&mut || ()).unwrap();
         assert_eq!(lade(&chip), lade(&soll));
     }
+}
+
+/// Schreibfehler an jeder Stelle des Kopierens werden wiederholt, und vor jeder Seite wird der
+/// Wachhund bedient
+#[test]
+fn schreibfehler_mitten_im_kopieren() {
+    let soll = gefuellt();
+    let mut gefuettert = 0;
+    let mut e = oeffne(&soll).unwrap();
+    e.restore_standard(&mut || gefuettert += 1).unwrap();
+    assert!(gefuettert > 10, "nur {gefuettert} Mal gefüttert");
+    for n in 0..=gefuettert {
+        let chip = gefuellt();
+        let mut e = oeffne(&chip).unwrap();
+        chip.0.borrow_mut().gut = n;
+        chip.0.borrow_mut().schreibfehler = 2;
+        e.restore_standard(&mut || ()).unwrap();
+        assert_eq!(chip.0.borrow().schreibfehler, 0, "Fehler {n} kam nie dran");
+        assert_eq!(lade(&chip), lade(&soll));
+    }
+}
+
+/// Die Meldung "alle Tasks leben" gilt genau einmal. Bliebe sie stehen, würde der Wachhund auch
+/// nach dem Ausfall eines Tasks weiter gefüttert.
+#[test]
+fn lebensmeldung_gilt_nur_einmal() {
+    let f = &corelib::ALL_TASKS_ALIVE;
+    assert!(!f.take());
+    f.set();
+    assert!(f.take());
+    assert!(!f.take());
 }

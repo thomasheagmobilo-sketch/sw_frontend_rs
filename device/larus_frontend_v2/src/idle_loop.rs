@@ -1,7 +1,7 @@
 use defmt::trace;
 
 use crate::{DevController, copy_update_from_sdcard, driver::*, install_and_restart, utils::{HW_VERSION, SW_VERSION, flash_erase, flash_write, upper_flash_crc, upper_flash_has_fw_image}};
-use corelib::{CIdleEvents, CoreModel, DeviceEvent, Eeprom, Event, IdleEvent, PPersistenceItems, PinState, ResetReason, ALL_TASKS_ALIVE};
+use corelib::{CIdleEvents, CoreModel, DeviceEvent, Eeprom, Event, IdleEvent, PPersistenceItems, PersistenceItem, PinState, ResetReason, ALL_TASKS_ALIVE};
 use fugit::ExtU32;
 use stm32h7xx_hal::{
     gpio::{Output, Pin, PinState::High},
@@ -99,23 +99,28 @@ impl IdleLoop {
         }
     }
 
+    fn send_item(queue: &mut PPersistenceItems, item: PersistenceItem) {
+        while !queue.ready() {
+            // wait for space in Queue
+            rtic::export::wfi()
+        }
+        let _ = queue.enqueue(item);
+    }
+
     pub fn idle_loop(&mut self) -> ! {
 
-        let mut restore_eeprom_items = true;
+        let mut restore_eeprom_items = Some(0);
         loop {
 
-            if restore_eeprom_items {
+            if let Some(number) = restore_eeprom_items.take() {
                 // load all PersistencItems from eeprom and push the to application
                 if let Some(eeprom) = self.eeprom.as_mut() {
                     for item in eeprom.iter_over(corelib::EepromTopic::ConfigValues) {
-                        while !self.queue_from_idle_task.ready() {
-                            // wait for space in Queue
-                            rtic::export::wfi()
-                        }
-                        let _ = self.queue_from_idle_task.enqueue(item);
+                        Self::send_item(&mut self.queue_from_idle_task, item);
                     }
                 }
-                restore_eeprom_items = false;
+                // Auch ohne EEPROM: Der Regler wartet auf diese Meldung
+                Self::send_item(&mut self.queue_from_idle_task, PersistenceItem::loaded(number));
             }
 
             self.feed_the_dog();
@@ -137,7 +142,7 @@ impl IdleLoop {
                             let _ = eeprom.delete_items_list_retry(items_list, &mut || watchdog.feed());
                         }
                     }
-                    IdleEvent::RestoreEepromItems => restore_eeprom_items = true,
+                    IdleEvent::RestoreEepromItems(number) => restore_eeprom_items = Some(number),
                     IdleEvent::RestoreToSandardProfile => {
                         if let Some(eeprom) = self.eeprom.as_mut() {
                             let watchdog = &mut self.watchdog;

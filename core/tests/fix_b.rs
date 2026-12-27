@@ -139,7 +139,7 @@ fn rig() -> Rig {
 impl Rig {
     /// wie idle_loop.rs / sim frontend.rs
     fn pump(&mut self, ee: &mut Eeprom<Mem>) {
-        let mut restore = false;
+        let mut restore = None;
         while let Some(e) = self.idle.dequeue() {
             match e {
                 IdleEvent::SetEepromItem(i) => {
@@ -150,16 +150,17 @@ impl Rig {
                 }
                 IdleEvent::ClearEepromItems(l) => ee.delete_items_list(l).unwrap(),
                 IdleEvent::RestoreToSandardProfile => self.standard_profile += 1,
-                IdleEvent::RestoreEepromItems => restore = true,
+                IdleEvent::RestoreEepromItems(nummer) => restore = Some(nummer),
                 _ => (),
             }
         }
-        if restore {
-            self.load(ee)
+        if let Some(nummer) = restore {
+            self.load(ee, nummer)
         }
     }
-    fn load(&mut self, ee: &mut Eeprom<Mem>) {
-        for i in ee.iter_over(EepromTopic::ConfigValues) {
+    fn load(&mut self, ee: &mut Eeprom<Mem>, nummer: u8) {
+        let ende = PersistenceItem::loaded(nummer);
+        for i in ee.iter_over(EepromTopic::ConfigValues).chain([ende]) {
             while !self.pers.ready() {
                 self.ms = self.ms.wrapping_add(1);
                 self.cc.tick_1ms(self.ms, &mut self.cm);
@@ -183,7 +184,7 @@ impl Rig {
     fn restart(mem: &Mem) -> Rig {
         let mut ee = eeprom_on(mem);
         let mut n = rig();
-        n.load(&mut ee);
+        n.load(&mut ee, 0);
         n
     }
 }
