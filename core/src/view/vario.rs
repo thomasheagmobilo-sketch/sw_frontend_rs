@@ -95,7 +95,10 @@ impl Vario {
         img_background.draw(display, Point::new(0, 0), Some(cm.palette().vario.scale))?;
 
         // draw scale unit
-        img_unit.draw(display, sizes.unit_pos, Some(cm.palette().vario.background))?;
+        // Das Einheitenbild darf nicht über den unteren Rand ragen (v1: fpm ist 29 statt 26 hoch)
+        let unit_y_max = D::DISPLAY_HEIGHT as i32 - img_unit.height() as i32;
+        let unit_pos = Point::new(sizes.unit_pos.x, sizes.unit_pos.y.min(unit_y_max));
+        img_unit.draw(display, unit_pos, Some(cm.palette().vario.background))?;
 
         // draw battery symbol
         if cm_1s.device.supply_voltage > cm.config.battery_good {
