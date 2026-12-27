@@ -219,6 +219,43 @@ pub enum Echo {
     NmeaAndCanNoEeprom,
 }
 
+/// Erlaubter Bereich von Zahlenwerten, bei denen ein Ausreißer Anzeige, Polare oder Sollfahrt
+/// verfälschen würde. Entspricht den Editoren, in der Einheit mit dem größten Bereich.
+fn valid_range(id: PersistenceId) -> Option<core::ops::RangeInclusive<f32>> {
+    Some(match id {
+        PersistenceId::McCready => 0.0..=10.3, // m/s
+        PersistenceId::PilotWeight => 0.0..=250.0,
+        PersistenceId::Qnh => 850.0..=1100.0, // hPa
+        PersistenceId::EmptyMass => 5.0..=850.0,
+        PersistenceId::MaxBallast => 0.0..=350.0,
+        PersistenceId::ReferenceWeight => 100.0..=1000.0,
+        PersistenceId::PolarValueV1 | PersistenceId::PolarValueV2 | PersistenceId::PolarValueV3 => {
+            30.0..=250.0
+        }
+        PersistenceId::PolarValueSi1
+        | PersistenceId::PolarValueSi2
+        | PersistenceId::PolarValueSi3 => -15.0..=0.0,
+        PersistenceId::BatteryGood | PersistenceId::BatteryLow => 7.0..=15.0,
+        PersistenceId::CenterFrequency => 500.0..=1000.0,
+        PersistenceId::SoundSpreading => 0.5..=2.0,
+        PersistenceId::EnergyArrowMult => 0.0..=10.0,
+        PersistenceId::FlowEmpty => 1.0..=200.0,
+        PersistenceId::FlowSlope => -1.0..=1.0,
+        PersistenceId::StfUpperLimit => 0.0..=26.0, // m/s, 50 kt
+        PersistenceId::StfLowerLimit => -26.0..=0.0,
+        PersistenceId::VarioUpperLimit | PersistenceId::VarioLowerLimit => -10.3..=10.3, // m/s, 20 kt
+        _ => return None,
+    })
+}
+
+/// Werte außerhalb von `valid_range` (auch NaN) werden verworfen, der bisherige Wert bleibt
+fn is_valid(item: &PersistenceItem) -> bool {
+    match valid_range(item.id) {
+        Some(range) => item.to_f32().is_ok_and(|v| range.contains(&v)),
+        None => true,
+    }
+}
+
 /// Begrenzt Werte auf die Bereiche der Editoren. Gelöschte Zellen (0xFF) oder falsche CAN-Werte
 /// dürfen keine unsinnigen Einstellungen ergeben (z. B. Zeitkonstante 0 oder negative Lautstärke).
 fn limited(item: PersistenceItem) -> PersistenceItem {
@@ -252,6 +289,9 @@ pub fn restore_item(
     cm: &mut CoreModel,
     item: PersistenceItem,
 ) -> Result<(), CoreError> {
+    if !is_valid(&item) {
+        return Err(CoreError::ParseError);
+    }
     let item = limited(item);
     match item.id {
         // Gelöschte Zelle (-1): bisherige Lautstärke behalten. 0 würde auch den Alarm abschalten.
@@ -448,6 +488,9 @@ pub fn persist_set(
     echo: Echo,
 ) {
     let item = limited(PersistenceItem::from_variant(id, variant));
+    if !is_valid(&item) {
+        return; // weder übernehmen noch speichern
+    }
     // Wasserballast nie über dem Höchstwert des gewählten Musters
     let item = if id == PersistenceId::WaterBallast {
         limit_water_ballast(cm, item)
@@ -533,12 +576,14 @@ pub fn send_can_test_func(cc: &mut CoreController, no: u8) {
 }
 
 pub fn delete_config(cm: &mut CoreModel, cc: &mut CoreController) {
+    store_persistence_ids(cm, cc);
     cc.send_idle_event(IdleEvent::ClearEepromItems(DELETE_CONFIG_LIST));
     cc.send_idle_event(IdleEvent::RestoreEepromItems);
     cm.reset();
 }
 
 pub fn factory_reset(cm: &mut CoreModel, cc: &mut CoreController) {
+    store_persistence_ids(cm, cc);
     let item = PersistenceItem::from_i8(PersistenceId::DeleteAll, 0);
     cc.send_idle_event(IdleEvent::SetEepromItem(item));
     cc.send_idle_event(IdleEvent::RestoreEepromItems);
@@ -546,6 +591,7 @@ pub fn factory_reset(cm: &mut CoreModel, cc: &mut CoreController) {
 }
 
 pub fn user_profile(cm: &mut CoreModel, cc: &mut CoreController) {
+    store_persistence_ids(cm, cc);
     let item = PersistenceItem::from_u8(PersistenceId::UserProfile, cm.config.user_profile);
     cc.send_idle_event(IdleEvent::SetEepromItem(item));
     let item = PersistenceItem::from_bool(PersistenceId::ClubMode, cm.config.club_mode);
@@ -555,6 +601,7 @@ pub fn user_profile(cm: &mut CoreModel, cc: &mut CoreController) {
 }
 
 pub fn restore_stanard_proflile(cm: &mut CoreModel, cc: &mut CoreController) {
+    store_persistence_ids(cm, cc);
     cc.send_idle_event(IdleEvent::RestoreToSandardProfile);
     cc.send_idle_event(IdleEvent::RestoreEepromItems);
     cm.reset();
@@ -592,6 +639,7 @@ pub fn set_date_time(cm: &mut CoreModel, cc: &mut CoreController, date_time: Dat
         // bei starkem Gegenwind ist die Fahrt über Grund auch im Flug klein
         && cm.sensor.airspeed.tas() < CLUB_RESET_MAX_SPEED_KMH.km_h()
     {
+        store_persistence_ids(cm, cc);
         cc.club_reset_pending = false;
         cc.club_reset_done = true;
         let data = new_date.as_array_4u8();
@@ -607,6 +655,8 @@ pub fn set_date_time(cm: &mut CoreModel, cc: &mut CoreController, date_time: Dat
 
 // This function is called by Timer::PersistSetting after a short period to avoid
 // flooting EEPROM and NMEA Interface with to much data
+// Vor Profilwechsel und Zurücksetzen wird sie sofort aufgerufen: Noch wartende Werte gehören zum
+// alten Profil und würden sonst erst danach, also ins neue Profil, geschrieben.
 pub fn store_persistence_ids(cm: &mut CoreModel, cc: &mut CoreController) {
     let mut items = Vec::<PersistenceItem, MAX_PERS_IDS>::new();
 

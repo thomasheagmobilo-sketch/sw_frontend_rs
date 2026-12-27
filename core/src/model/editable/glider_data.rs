@@ -116,7 +116,7 @@ impl EditableFuncs for EmptyMass {
 
     fn params(_cm: &CoreModel) -> Params {
         Params::F32(F32Params {
-            min: 100.0,
+            min: 5.0,
             max: 850.0,
             small_inc: 1.0,
             big_inc: 10.0,
@@ -151,7 +151,7 @@ impl EditableFuncs for MaxBallast {
     fn params(_cm: &CoreModel) -> Params {
         Params::F32(F32Params {
             min: 0.0,
-            max: 300.0,
+            max: 350.0,
             small_inc: 1.0,
             big_inc: 10.0,
             dec_places: 0,
@@ -208,7 +208,7 @@ impl EditableFuncs for ReferenceWeight {
 
 pub struct PolarValueV1;
 const V_PARAMS: Params = Params::F32(F32Params {
-    min: 50.0,
+    min: 30.0,
     max: 250.0,
     small_inc: 1.0,
     big_inc: 10.0,
@@ -298,7 +298,7 @@ impl EditableFuncs for PolarValueV3 {
 
 pub struct PolarValueSi1;
 const SI_PARAMS: Params = Params::F32(F32Params {
-    min: -5.0,
+    min: -15.0,
     max: 0.0,
     small_inc: 0.01,
     big_inc: 0.1,

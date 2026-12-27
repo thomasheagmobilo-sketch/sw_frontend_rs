@@ -958,10 +958,10 @@ fn f1_nmea_ohne_vario_kein_plarv() {
 /// Wert, der nur über dem Höchstwert des Standardmusters liegt, bleibt.
 #[test]
 fn f16_gespeicherter_ballast_wird_nach_dem_laden_begrenzt() {
-    for (max, soll) in [(100.0, 100.0), (600.0, 500.0)] {
+    for (max, soll) in [(100.0, 100.0), (320.0, 310.0)] {
         let mut r = R::new();
         for (id, v) in [
-            (PersistenceId::WaterBallast, 500.0),
+            (PersistenceId::WaterBallast, 310.0),
             (PersistenceId::MaxBallast, max),
         ] {
             r.pers
