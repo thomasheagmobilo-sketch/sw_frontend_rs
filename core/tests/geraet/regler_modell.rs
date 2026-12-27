@@ -348,3 +348,38 @@ fn werksreset_vergisst_den_sollfahrtmodus() {
     g.warte(1500);
     assert!(g.cm.control.vario_mode == VarioMode::Vario);
 }
+
+/// Auch ein Werksreset während des Ladens vergisst den Sollfahrtmodus
+#[test]
+fn werksreset_waehrend_des_ladens_vergisst_den_sollfahrtmodus() {
+    let mut falsch = vec![];
+    for (pin, abstand) in (1..=3).flat_map(|p| (0..250).map(move |a| (p, a))) {
+        let mut g = drei_profile(&leerer_chip());
+        for (id, w) in [(P::SpeedToFlyPinConfig, pin), (P::VarioModeControl, 1)] {
+            persist::persist_set(&mut g.cc, &mut g.cm, Variant::U8(w), id, Echo::None);
+        }
+        g.warte(1500);
+        let lage = if pin == 2 {
+            PinState::High
+        } else {
+            PinState::Low
+        };
+        g.cc.speed_to_fly_control.set_state(&mut g.cm, lage);
+        g.warte(1500);
+        assert!(
+            g.cm.control.vario_mode == VarioMode::SpeedToFly,
+            "Vorbedingung {pin}"
+        );
+        g.wechsle(0);
+        g.warte(abstand);
+        persist::factory_reset(&mut g.cm, &mut g.cc);
+        g.warte(4000);
+        let v = Variant::U8(1);
+        persist::persist_set(&mut g.cc, &mut g.cm, v, P::VarioModeControl, Echo::None);
+        g.warte(2500);
+        if g.cm.control.vario_mode != VarioMode::Vario {
+            falsch.push((pin, abstand));
+        }
+    }
+    assert!(falsch.is_empty(), "{} von 750: {falsch:?}", falsch.len());
+}

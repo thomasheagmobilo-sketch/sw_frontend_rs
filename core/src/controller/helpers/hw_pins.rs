@@ -317,8 +317,12 @@ impl SpeedToFlyControl {
         };
     }
 
-    /// Wie `reset_config`, der getastete Modus bleibt
+    /// Wie `reset_config`, der getastete Modus bleibt. Ein Schalter gibt ihn beim Laden neu vor.
     pub fn reset_pin_function(&mut self) {
+        use InTogglePinFunction::{OnClose, OnOpen};
+        if matches!(self.pin_function, OnClose | OnOpen) {
+            self.vario_mode = VarioMode::Vario;
+        }
         self.pin_function = InTogglePinFunction::None;
     }
 
