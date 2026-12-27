@@ -22,7 +22,7 @@ jobs:
         with: { workspaces: core }
       - run: cd core && cargo +nightly fmt --check
       - run: cd core && cargo +nightly clippy --lib -- -D warnings
-      - run: cd core && cargo +nightly test --lib
+      - run: cd core && cargo +nightly test --no-fail-fast
       - run: cd core && cargo +nightly check --lib --target thumbv7em-none-eabihf
       - name: Miri
         run: cd core && MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --lib
@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       matrix:
-        crate: [larus_frontend_v1, larus_frontend_v2]
+        crate: [larus_frontend_v1, larus_frontend_v2, air_avionics_ad57]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

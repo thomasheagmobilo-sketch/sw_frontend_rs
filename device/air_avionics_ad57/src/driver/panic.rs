@@ -100,7 +100,9 @@ fn write_panic_msg(msg: &[u8]) -> Result<(), CoreError> {
                 .write(file, b"\n")
                 .map_err(|_| CoreError::SdCard)?;
 
-            fs.vol_mgr().close_file(file).unwrap();
+            fs.vol_mgr()
+                .close_file(file)
+                .map_err(|_| CoreError::SdCard)?;
             fs.vol_mgr()
                 .close_dir(root_dir)
                 .map_err(|_| CoreError::SdCard)?;
