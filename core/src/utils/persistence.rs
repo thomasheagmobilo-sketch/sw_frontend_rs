@@ -196,6 +196,37 @@ pub trait EepromTrait {
     /// Read starting in an address as many bytes as necessary to fill the data array provided.
     fn read_data(&mut self, address: u32, data: &mut [u8]) -> Result<(), CoreError>;
 
+    /// Wie `read_data`, aber bis zu `EEPROM_TRIES` Versuche
+    fn read_data_retry(&mut self, address: u32, data: &mut [u8]) -> Result<(), CoreError> {
+        let mut result = Ok(());
+        for _ in 0..EEPROM_TRIES {
+            result = self.read_data(address, data);
+            if result.is_ok() {
+                break;
+            }
+        }
+        result
+    }
+
+    /// Wie `read_byte`, aber bis zu `EEPROM_TRIES` Versuche
+    fn read_byte_retry(&mut self, address: u32) -> Result<u8, CoreError> {
+        let mut data = [0_u8; 1];
+        self.read_data_retry(address, &mut data)?;
+        Ok(data[0])
+    }
+
+    /// Wie `write_page`, aber bis zu `EEPROM_TRIES` Versuche
+    fn write_page_retry(&mut self, address: u32, data: &[u8]) -> Result<(), CoreError> {
+        let mut result = Ok(());
+        for _ in 0..EEPROM_TRIES {
+            result = self.write_page(address, data);
+            if result.is_ok() {
+                break;
+            }
+        }
+        result
+    }
+
     /// Clears the dat (data allocation table) and other data
     fn clear_all_data(&mut self) -> Result<(), CoreError> {
         let mut address = eeprom::ADR_DAT;
@@ -209,8 +240,14 @@ pub trait EepromTrait {
 
     /// check magic number, if not ok, eeprom will be deleted
     fn check_magic(&mut self) -> Result<(), CoreError> {
+        // Mehrfach lesen: Eine einzelne Störung auf der Leitung darf nicht alles löschen.
         let mut magic = [0_u8; 8];
-        self.read_data(eeprom::ADR_IDENTIFICATION_BLOCK, &mut magic)?;
+        for _ in 0..EEPROM_TRIES {
+            self.read_data(eeprom::ADR_IDENTIFICATION_BLOCK, &mut magic)?;
+            if magic == eeprom::MAGIC {
+                break;
+            }
+        }
         if magic != eeprom::MAGIC {
             // Erst löschen, dann die Kennung schreiben: Bricht der Vorgang ab (Stromausfall),
             // bleibt die Kennung ungültig und beim nächsten Start wird erneut gelöscht.
@@ -272,7 +309,7 @@ where
     pub fn new(mut eeprom: S, is_unique: fn(PersistenceId) -> bool) -> Result<Self, CoreError> {
         eeprom.check_magic()?;
 
-        let user_profile = eeprom.read_byte(ADR_USER_PROFILE)?;
+        let user_profile = eeprom.read_byte_retry(ADR_USER_PROFILE)?;
         let user_profile = num::clamp(user_profile, 0, 3);
 
         Ok(Eeprom {
@@ -353,7 +390,7 @@ where
         let address = self.item_address(id);
         let mut data = [0_u8; 4];
         self.eeprom
-            .read_data(address, &mut data)
+            .read_data_retry(address, &mut data)
             .map_err(|_| CoreError::EepromOrI2c1)?;
         Ok(PersistenceItem { id, data })
     }
@@ -389,11 +426,11 @@ where
             return Err(CoreError::OutOfRange);
         }
 
-        // copy DAT
-        let src = eeprom::ADR_DAT;
-        let dst = eeprom::ADR_DAT + (self.user_profile as u32 * MAX_USER_VALUES) / 8;
-        let len = MAX_USER_VALUES / 8;
-        self.copy(src, dst, len)?;
+        // Erst das Inhaltsverzeichnis des Profils leeren, dann die Daten kopieren, zuletzt das
+        // Verzeichnis: Bei Stromausfall gelten Standardwerte, nie Reste als gültige Einträge.
+        let dat = eeprom::ADR_DAT + (self.user_profile as u32 * MAX_USER_VALUES) / 8;
+        self.eeprom
+            .write_page_retry(dat, &[0_u8; (MAX_USER_VALUES / 8) as usize])?;
 
         // copy Data
         let src = eeprom::ADR_DATA_STORAGE;
@@ -401,7 +438,8 @@ where
         let len = MAX_USER_VALUES * 4;
         self.copy(src, dst, len)?;
 
-        Ok(())
+        // copy DAT
+        self.copy(eeprom::ADR_DAT, dat, MAX_USER_VALUES / 8)
     }
 
     fn copy(&mut self, src: u32, dst: u32, len: u32) -> Result<(), CoreError> {
@@ -416,9 +454,9 @@ where
             }
 
             self.eeprom
-                .read_data(src + idx, &mut data[..chunk_size as usize])?;
+                .read_data_retry(src + idx, &mut data[..chunk_size as usize])?;
             self.eeprom
-                .write_page(dst + idx, &data[..chunk_size as usize])?;
+                .write_page_retry(dst + idx, &data[..chunk_size as usize])?;
 
             idx += chunk_size;
             chunk_size = PAGE_SIZE;
@@ -427,7 +465,7 @@ where
     }
 
     fn set_user_profile(&mut self) -> Result<(), CoreError> {
-        let user_profile = self.eeprom.read_byte(ADR_USER_PROFILE)?;
+        let user_profile = self.eeprom.read_byte_retry(ADR_USER_PROFILE)?;
         self.user_profile = num::clamp(user_profile, 0, 3);
         Ok(())
     }
@@ -456,14 +494,14 @@ where
             return Err(CoreError::PersistenceIdNotInDat);
         }
         let byte_adr = self.data_byte_adr_from_id(id);
-        self.eeprom.read_byte(byte_adr)
+        self.eeprom.read_byte_retry(byte_adr)
     }
 
     /// Tests a id, if coresponing dat_bit is set
     fn test_id(&mut self, id: PersistenceId) -> bool {
         let byte_adr = self.data_byte_adr_from_id(id);
         let bit_pattern: u8 = 1 << ((id as u32) % 8);
-        match self.eeprom.read_byte(byte_adr) {
+        match self.eeprom.read_byte_retry(byte_adr) {
             Ok(found) => (found & bit_pattern) != 0,
             Err(_) => false,
         }
@@ -548,12 +586,8 @@ where
             }
             None
         } else {
-            let value = self
-                .persistence
-                .eeprom
-                .read_byte(ADR_USER_PROFILE)
-                .unwrap_or(0);
-            let value = num::clamp(value, 0, 3);
+            // iter_over hat das Profil gerade gelesen; die Werte kommen aus genau diesem Profil
+            let value = self.persistence.user_profile;
             let item = PersistenceItem::from_u8(PersistenceId::UserProfile, value);
             self.user_profile_sent = true;
             Some(item)
