@@ -62,6 +62,8 @@ pub fn update_available() -> Option<SwVersion> {
 }
 pub struct ResetWatch;
 impl ResetWatch {
+    // Gleiche Signatur wie log::new() im Gerätecode
+    #[allow(clippy::new_ret_no_self)]
     pub fn new() {
         ABLAUF.with(|a| a.borrow_mut().push("log"));
     }
