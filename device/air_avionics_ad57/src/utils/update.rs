@@ -50,12 +50,15 @@ fn update_available_private(fs: &mut FileSys) -> Option<SwVersion> {
         };
         let _ = fname.push_str(ext);
 
-        let file = fs
-            .vol_mgr()
-            .open_file_in_dir(root_dir, fname.as_str(), Mode::ReadOnly)
-            .ok()?;
-        let num_read = fs.vol_mgr().read(file, &mut buffer).ok()?;
-        if num_read == SIZE_METADATA_V1 {
+        // Eine unlesbare Datei darf die Suche in den übrigen nicht beenden
+        let Ok(file) =
+            fs.vol_mgr()
+                .open_file_in_dir(root_dir, fname.as_str(), Mode::ReadOnly)
+        else {
+            continue;
+        };
+        let num_read = fs.vol_mgr().read(file, &mut buffer);
+        if num_read.is_ok_and(|n| n == SIZE_METADATA_V1) {
             check.analyse(fname.as_str(), &buffer)
         }
         let _ = fs.vol_mgr().close_file(file);
@@ -85,16 +88,12 @@ fn update_available_private(fs: &mut FileSys) -> Option<SwVersion> {
         NorFlash::erase(&mut unlocked_flash, flash_offset, flash_offset + image_size).ok()?;
 
         // write image file to flash memory
-        let mut buffer = [0_u8; 512];
-        let mut bytes_read = 0_u32;
-        loop {
-            let b_read = fs.vol_mgr().read(image_file, &mut buffer).ok()?;
-            NorFlash::write(&mut unlocked_flash, flash_offset + bytes_read, &buffer).ok()?;
-            bytes_read += b_read as u32;
-            if b_read == 0 {
-                break;
-            }
-        }
+        corelib::copy_image(
+            |buffer| fs.vol_mgr().read(image_file, buffer).ok(),
+            |offset, bytes| {
+                NorFlash::write(&mut unlocked_flash, flash_offset + offset, bytes).ok()
+            },
+        )?;
         drop(unlocked_flash);
         let _ = fs.vol_mgr().close_file(image_file);
 

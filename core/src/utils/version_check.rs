@@ -89,6 +89,28 @@ impl VersionCheck {
     }
 }
 
+/// Kopiert ein Firmwarebild blockweise von der Speicherkarte in den Flash
+///
+/// `read` füllt den Puffer und liefert die Zahl der gelesenen Bytes (0 = Dateiende), `write`
+/// schreibt an die Stelle relativ zum Bildanfang. Der Flash nimmt nur ganze Blöcke, der letzte wird
+/// deshalb mit 0xff (gelöscht) aufgefüllt. Liefert die Bildgröße, None bei Lese- oder Schreibfehler.
+pub fn copy_image(
+    mut read: impl FnMut(&mut [u8]) -> Option<usize>,
+    mut write: impl FnMut(u32, &[u8]) -> Option<()>,
+) -> Option<u32> {
+    let mut buffer = [0_u8; 512];
+    let mut offset = 0_u32;
+    loop {
+        let len = read(&mut buffer)?;
+        if len == 0 {
+            return Some(offset);
+        }
+        buffer.get_mut(len..)?.fill(0xff);
+        write(offset, &buffer)?;
+        offset += len as u32;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{HwVersion, MetaDataV1, SwVersion, VersionCheck};
