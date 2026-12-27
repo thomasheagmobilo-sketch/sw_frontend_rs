@@ -33,7 +33,7 @@ pub use controller::*;
 pub use model::{
     editable, menu, BaseDisplay, CirclingDirection, CoreModel, DeviceConst, DisplaySizes, Editable,
     FlyMode, GpsState, HorizonSizes, Images, Misc, Overlay1Display, OverlayMode, Palette, Sizes,
-    StfSoundMode, VarioMode, VarioSizes, VisibleIconData,
+    StfSoundMode, VarioMode, VarioModeControl, VarioSizes, VisibleIconData,
 };
 pub use view::best_climb::{draw_advice, draw_compact, shade, Look, Tone};
 pub use view::viewable::centerview::{CenterType, CenterView};

@@ -51,7 +51,7 @@ use helpers::nmea_cyclic_200ms;
 #[allow(unused_imports)]
 use micromath::F32Ext;
 
-use heapless::{FnvIndexMap, FnvIndexSet};
+use heapless::{FnvIndexMap, FnvIndexSet, Vec};
 
 pub enum Direction {
     Forward,
@@ -109,6 +109,8 @@ pub struct CoreController {
     reload_wait: u8,
     /// Ballast, der während des Ladens von außen kam
     late_ballast: Option<(persist::ExternalBallast, Echo)>,
+    /// Sollfahrtbefehle, die während des Ladens kamen, je Quelle der letzte
+    late_vario_mode: Vec<(VarioMode, VarioModeControl), 2>,
     queue_to_idle_task: PIdleEvents,
     queue_from_idle_task: CPersistenceItems,
     p_tx_frames: PTxFrames<MAX_TX_FRAMES>,
@@ -171,6 +173,7 @@ impl CoreController {
             // Auch beim Einschalten wird zuerst geladen
             reload_wait: persist::RELOAD_WAIT,
             late_ballast: None,
+            late_vario_mode: Vec::new(),
             queue_to_idle_task,
             queue_from_idle_task,
             p_tx_frames,

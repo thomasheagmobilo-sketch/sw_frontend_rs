@@ -75,12 +75,10 @@ fn speed_to_fly(cm: &mut CoreModel, cc: &mut CoreController) {
     }
 
     // in pin mode set according to pin state
-    set_vario_mode(
-        cm,
-        cc,
-        cc.speed_to_fly_control.vario_mode(),
-        VarioModeControl::InputPin,
-    );
+    if !is_loading(cc) {
+        let vario_mode = cc.speed_to_fly_control.vario_mode();
+        set_vario_mode(cm, cc, vario_mode, VarioModeControl::InputPin);
+    }
 
     // Set 1-second-speed-to-fly value
     cm.calculated.speed_to_fly_1s = cm.calculated.av_speed_to_fly;
@@ -246,7 +244,8 @@ fn process_hardware_pins(cm: &mut CoreModel, cc: &mut CoreController) {
         )
     }
     // also catches an alarm state that arises from loaded settings
-    let gear_alarm = cc.gear_alarm_control.alarm_is_active(cm);
+    let loading = is_loading(cc);
+    let gear_alarm = cc.gear_alarm_control.tick_1s(cm, loading);
     cc.sound_control.set_scenario(
         crate::controller::sound::SoundScenario::GearAlarm,
         gear_alarm,

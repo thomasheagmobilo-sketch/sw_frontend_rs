@@ -1,4 +1,5 @@
 use super::*;
+use corelib::VarioModeControl;
 use PersistenceId as P;
 
 fn mit_ballast() -> i32 {
@@ -206,4 +207,144 @@ fn ablassen_waehrend_des_ladens_verfaelscht_den_ballast_nicht() {
         }
     }
     assert!(falsch.is_empty(), "{} von 600: {falsch:?}", falsch.len());
+}
+
+/// Getasteter Sollfahrtmodus bleibt, auch wenn ein Profil übersprungen wird
+#[test]
+fn getastete_sollfahrt_uebersteht_zwei_wechsel() {
+    let mut falsch = vec![];
+    for i in 0..2500 {
+        let (abstand, phase) = (30 + i % 25, i / 25 * 10);
+        let mut g = drei_profile(&leerer_chip());
+        for (id, w) in [(P::SpeedToFlyPinConfig, 3), (P::VarioModeControl, 1)] {
+            persist::persist_set(&mut g.cc, &mut g.cm, Variant::U8(w), id, Echo::None);
+        }
+        g.warte(1500);
+        g.cc.speed_to_fly_control
+            .set_state(&mut g.cm, PinState::Low);
+        g.cc.speed_to_fly_control
+            .set_state(&mut g.cm, PinState::High);
+        g.warte(1500);
+        assert!(
+            g.cm.control.vario_mode == VarioMode::SpeedToFly,
+            "Vorbedingung"
+        );
+        g.warte(phase);
+        g.wechsle(1);
+        g.warte(abstand);
+        g.wechsle(2);
+        g.warte(4000);
+        if g.cm.control.vario_mode != VarioMode::SpeedToFly {
+            falsch.push((phase, abstand));
+        }
+    }
+    assert!(falsch.is_empty(), "{} von 2500: {falsch:?}", falsch.len());
+}
+
+/// Stummgeschaltet bleibt stumm, auch wenn ein Profil übersprungen wird
+#[test]
+fn stumme_fahrwerkswarnung_uebersteht_zwei_wechsel() {
+    let mut falsch = vec![];
+    for i in 0..2500 {
+        let (abstand, phase) = (30 + i % 25, i / 25 * 10);
+        let mut g = drei_profile(&leerer_chip());
+        for (id, w) in [(P::GearPinConfig, 1), (P::GearAlarmMode, 0)] {
+            persist::persist_set(&mut g.cc, &mut g.cm, Variant::U8(w), id, Echo::None);
+        }
+        g.warte(1500);
+        let Geraet { cm, cc, .. } = &mut g;
+        assert!(
+            cc.gear_alarm_control.set_gear_pin_state(cm, PinState::Low),
+            "Vorbedingung"
+        );
+        cc.gear_alarm_control.silent_mode(cm);
+        g.warte(phase);
+        g.wechsle(1);
+        g.warte(abstand);
+        g.wechsle(2);
+        g.warte(4000);
+        if g.cc.gear_alarm_control.is_audible() {
+            falsch.push((phase, abstand));
+        }
+    }
+    assert!(falsch.is_empty(), "{} von 2500: {falsch:?}", falsch.len());
+}
+
+/// Ein Sollfahrtbefehl während des Ladens gilt danach
+#[test]
+fn sollfahrtbefehl_waehrend_des_ladens() {
+    let mut falsch = vec![];
+    for abstand in (0..600).step_by(5) {
+        let mut g = drei_profile(&leerer_chip());
+        let v = Variant::U8(2); // VarioModeControl::Nmea
+        persist::persist_set(&mut g.cc, &mut g.cm, v, P::VarioModeControl, Echo::None);
+        g.warte(1500);
+        g.wechsle(2);
+        g.warte(abstand);
+        let satz = "g,s1";
+        let summe = satz.bytes().fold(0, |s, b| s ^ b);
+        let z = format!("${satz}*{summe:02X}\r\n");
+        g.cc.nmea_recv_slice(&mut g.cm, z.as_bytes());
+        g.warte(4000);
+        if g.cm.control.vario_mode != VarioMode::SpeedToFly {
+            falsch.push(abstand);
+        }
+    }
+    assert!(falsch.is_empty(), "{} von 120: {falsch:?}", falsch.len());
+}
+
+/// Befehle zweier Quellen während des Ladens: Es gilt der letzte der eingestellten Quelle
+#[test]
+fn sollfahrtbefehl_der_eingestellten_quelle_gilt() {
+    use VarioModeControl::{Can, Nmea};
+    let mut falsch = vec![];
+    for (eigen, fremd) in [(Can as u8, "nmea"), (Nmea as u8, "can")] {
+        for i in 0..1000 {
+            let (phase, vor) = (i / 20 * 20, i % 20 * 20);
+            let mut g = drei_profile(&leerer_chip());
+            let v = Variant::U8(eigen);
+            persist::persist_set(&mut g.cc, &mut g.cm, v, P::VarioModeControl, Echo::None);
+            g.warte(1500 + phase);
+            g.wechsle(2);
+            g.warte(vor);
+            let (eigen, fremd) = if fremd == "nmea" {
+                (Can, Nmea)
+            } else {
+                (Nmea, Can)
+            };
+            for (modus, quelle) in [
+                (VarioMode::Vario, fremd),
+                (VarioMode::Vario, eigen),
+                (VarioMode::SpeedToFly, eigen),
+            ] {
+                persist::set_vario_mode(&mut g.cm, &mut g.cc, modus, quelle);
+            }
+            g.warte(4000);
+            if g.cm.control.vario_mode != VarioMode::SpeedToFly {
+                falsch.push((eigen as u8, phase, vor));
+            }
+        }
+    }
+    assert!(falsch.is_empty(), "{} von 2000: {falsch:?}", falsch.len());
+}
+
+/// Nach dem Werksreset gilt weder ein getasteter noch ein vorher gemerkter Modus
+#[test]
+fn werksreset_vergisst_den_sollfahrtmodus() {
+    let mut g = drei_profile(&leerer_chip());
+    let pin = |g: &mut Geraet| {
+        for (id, w) in [(P::SpeedToFlyPinConfig, 3), (P::VarioModeControl, 1)] {
+            persist::persist_set(&mut g.cc, &mut g.cm, Variant::U8(w), id, Echo::None);
+        }
+    };
+    pin(&mut g);
+    g.warte(1500);
+    g.cc.speed_to_fly_control
+        .set_state(&mut g.cm, PinState::Low);
+    g.warte(1500);
+    persist::factory_reset(&mut g.cm, &mut g.cc);
+    g.warte(4000);
+    pin(&mut g);
+    g.warte(1500);
+    assert!(g.cm.control.vario_mode == VarioMode::Vario);
 }

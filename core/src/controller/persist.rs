@@ -588,6 +588,7 @@ pub fn delete_config(cm: &mut CoreModel, cc: &mut CoreController) {
     reload(cm, cc);
     cc.drain_control.reset_flow_rate();
     cc.late_ballast = None;
+    cc.late_vario_mode.clear();
 }
 
 pub fn factory_reset(cm: &mut CoreModel, cc: &mut CoreController) {
@@ -597,7 +598,10 @@ pub fn factory_reset(cm: &mut CoreModel, cc: &mut CoreController) {
     reload(cm, cc);
     // Geladen wird nach dem Löschen nichts mehr
     reset_controller_config(cm, cc);
+    cc.speed_to_fly_control.reset_config();
+    cc.gear_alarm_control.reset_config();
     cc.late_ballast = None;
+    cc.late_vario_mode.clear();
 }
 
 /// Einstellungen, die nur im Regler stehen und die `cm.reset()` deshalb nicht erreicht
@@ -606,8 +610,8 @@ fn reset_controller_config(cm: &mut CoreModel, cc: &mut CoreController) {
     cc.drain_control.reset_flow_rate();
     cc.drain_control.set_pin_function(InPinFunction::None, cm);
     cc.flash_control.set_pin_function(OutPinFunction::None);
-    cc.speed_to_fly_control.reset_config();
-    cc.gear_alarm_control.reset_config();
+    cc.speed_to_fly_control.reset_pin_function();
+    cc.gear_alarm_control.reset_pin_functions();
 }
 
 fn reset_filter_times(cm: &CoreModel, cc: &mut CoreController) {
@@ -761,7 +765,11 @@ pub fn set_external_ballast(
     );
 }
 
-fn apply_late_ballast(cc: &mut CoreController, cm: &mut CoreModel) {
+/// Was während des Ladens von außen kam und erst mit den geladenen Einstellungen prüfbar ist
+fn apply_late_values(cc: &mut CoreController, cm: &mut CoreModel) {
+    for (vario_mode, source) in core::mem::take(&mut cc.late_vario_mode) {
+        set_vario_mode(cm, cc, vario_mode, source);
+    }
     if let Some((ballast, echo)) = cc.late_ballast.take() {
         set_external_ballast(cc, cm, ballast, echo);
     }
@@ -784,7 +792,7 @@ pub(super) fn settings_loaded(cc: &mut CoreController, cm: &mut CoreModel, numbe
         let _ = restore_item(cc, cm, item);
     }
     // Sofort, bevor der Sekundentakt den geladenen Ballast erneut meldet
-    apply_late_ballast(cc, cm);
+    apply_late_values(cc, cm);
 }
 
 // This function is called by Timer::PersistSetting after a short period to avoid
@@ -800,7 +808,7 @@ pub fn store_persistence_ids(cm: &mut CoreModel, cc: &mut CoreController) {
             .after(crate::Timer::PersistSetting, PERSISTENCE_TIMEOUT.millis());
         return;
     }
-    apply_late_ballast(cc, cm); // falls die Endmarke ausblieb
+    apply_late_values(cc, cm); // falls die Endmarke ausblieb
     store_eeprom(cc);
 
     let mut ids = Vec::<PersistenceId, MAX_PERS_IDS>::new();
@@ -853,6 +861,12 @@ pub fn set_vario_mode(
     vario_mode: VarioMode,
     source: VarioModeControl,
 ) {
+    if is_loading(cc) {
+        // Wer den Modus bestimmt, ist noch nicht bekannt: je Quelle den letzten Befehl merken
+        cc.late_vario_mode.retain(|(_, s)| *s != source);
+        let _ = cc.late_vario_mode.push((vario_mode, source));
+        return;
+    }
     #[allow(clippy::if_same_then_else)]
     let vario_mode = if source == cm.control.vario_mode_control {
         vario_mode

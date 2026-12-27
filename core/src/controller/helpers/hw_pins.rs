@@ -317,6 +317,11 @@ impl SpeedToFlyControl {
         };
     }
 
+    /// Wie `reset_config`, der getastete Modus bleibt
+    pub fn reset_pin_function(&mut self) {
+        self.pin_function = InTogglePinFunction::None;
+    }
+
     pub fn set_state(&mut self, cm: &mut CoreModel, pin_state: PinState) {
         cm.control.hw_pins.in_speed_to_fly = pin_state;
         self.raw_state = Some(pin_state);
@@ -437,6 +442,13 @@ impl GearAlarmControl {
         };
     }
 
+    /// Wie `reset_config`, stummgeschaltet bleibt stumm
+    pub fn reset_pin_functions(&mut self) {
+        let silent_mode = self.silent_mode;
+        self.reset_config();
+        self.silent_mode = silent_mode;
+    }
+
     // sets the pin state and returns true, if the alarm sound is wanted
     pub fn set_gear_pin_state(&mut self, cm: &mut CoreModel, state: PinState) -> bool {
         self.raw_gear = Some(state);
@@ -500,6 +512,17 @@ impl GearAlarmControl {
 
     pub fn set_gear_pin_mode(&mut self, mode: GearPins) {
         self.gear_pins = mode;
+    }
+
+    /// Während des Ladens fehlt kurz die Pinfunktion. Das ist kein Ende der Warnung, das die
+    /// Stummschaltung aufhebt.
+    pub fn tick_1s(&mut self, cm: &mut CoreModel, loading: bool) -> bool {
+        let silent_mode = self.silent_mode;
+        let active = self.alarm_is_active(cm);
+        if loading {
+            self.silent_mode = silent_mode;
+        }
+        active
     }
 
     // Evaluates the raw pin states with the current configuration, shows or hides the overlay
