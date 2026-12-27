@@ -5,7 +5,11 @@
 //! Verlangt wird: keine Panik, jede erreichbare Seite lässt sich zeichnen, und nach einem Neustart
 //! gelten dieselben Einstellungen wie davor.
 use corelib::*;
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    rc::Rc,
+};
 
 use crate::{dev_const::DEVICE_CONST, seiten::*, BREITE, HOEHE};
 
@@ -22,6 +26,11 @@ impl Rng {
     }
 }
 
+thread_local! {
+    /// Nach so vielen Schreibzugriffen ist der Strom weg: alles Weitere kommt nicht mehr an
+    static STROM: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
 /// Speicherbaustein, überlebt den Neustart
 #[derive(Clone)]
 struct Chip(Rc<RefCell<Vec<u8>>>);
@@ -30,6 +39,11 @@ impl EepromTrait for Chip {
         self.write_page(a, &[d])
     }
     fn write_page(&mut self, a: u32, d: &[u8]) -> Result<(), CoreError> {
+        match STROM.get() {
+            Some(0) => return Ok(()),
+            Some(n) => STROM.set(Some(n - 1)),
+            None => (),
+        }
         let a = a as usize;
         self.0.borrow_mut()[a..a + d.len()].copy_from_slice(d);
         Ok(())
@@ -53,6 +67,9 @@ struct Geraet {
     idle: CIdleEvents,
     tx: CTxFrames<10>,
     ms: u16,
+    /// Bis dahin wartet die Hauptschleife auf das EEPROM (10 ms je Seite) und holt keine Aufträge
+    uhr: u32,
+    frei: u32,
     laden: Vec<PersistenceItem>,
     neustart: bool,
 }
@@ -78,6 +95,8 @@ impl Geraet {
             idle,
             tx,
             ms: 0,
+            uhr: 0,
+            frei: 0,
             laden: vec![],
             neustart: false,
         };
@@ -98,27 +117,55 @@ impl Geraet {
                 }
             }
             self.ms = self.ms.wrapping_add(1);
+            self.uhr += 1;
             self.cc.tick_1ms(self.ms, &mut self.cm);
             // Die Hauptschleife lädt erst zu Ende, bevor sie weitere Aufträge annimmt
-            while self.laden.is_empty() {
-                match self.idle.dequeue() {
-                    Some(IdleEvent::SetEepromItem(i)) => {
-                        self.eeprom.write_item_retry(i, &mut || ()).unwrap()
-                    }
-                    Some(IdleEvent::ClearEepromItems(l)) => {
-                        self.eeprom.delete_items_list_retry(l, &mut || ()).unwrap()
-                    }
-                    Some(IdleEvent::RestoreEepromItems) => self.lade(),
-                    Some(IdleEvent::RestoreToSandardProfile) => {
-                        let _ = self.eeprom.restore_standard();
-                    }
-                    Some(IdleEvent::ResetDevice(_)) => self.neustart = true,
-                    Some(_) => (),
-                    None => break,
-                }
+            while self.laden.is_empty() && self.uhr >= self.frei {
+                let Some(e) = self.idle.dequeue() else { break };
+                self.auftrag(e);
             }
             while self.tx.dequeue().is_some() {}
         }
+    }
+    fn auftrag(&mut self, e: IdleEvent) {
+        let dauer = match e {
+            IdleEvent::SetEepromItem(i) => {
+                self.eeprom.write_item_retry(i, &mut || ()).unwrap();
+                20
+            }
+            IdleEvent::ClearEepromItems(l) => {
+                self.eeprom.delete_items_list_retry(l, &mut || ()).unwrap();
+                100
+            }
+            IdleEvent::RestoreEepromItems => {
+                self.lade();
+                50
+            }
+            IdleEvent::RestoreToSandardProfile => {
+                let _ = self.eeprom.restore_standard(&mut || ());
+                400
+            }
+            IdleEvent::ResetDevice(_) => {
+                self.neustart = true;
+                0
+            }
+            _ => 0,
+        };
+        self.frei = self.uhr + dauer;
+    }
+    fn setze(&mut self, id: PersistenceId, wert: f32, echo: Echo) {
+        persist::persist_set(&mut self.cc, &mut self.cm, Variant::F32(wert), id, echo);
+    }
+    fn wechsle(&mut self, profil: u8) {
+        self.cm.config.user_profile = profil;
+        persist::user_profile(&mut self.cm, &mut self.cc);
+    }
+    /// GPS meldet Stillstand und dieses Datum
+    fn am_boden(&mut self, tag: u8) {
+        self.cm.sensor.gps_state = GpsState::PosAvail;
+        self.cm.sensor.gps_speed_valid = true;
+        let jetzt = DateTime::from_vals(2026, 12, tag, 9, 0, 0);
+        persist::set_date_time(&mut self.cm, &mut self.cc, jetzt);
     }
     fn zeichne(&mut self) {
         self.view.prepare(&mut self.cm);
@@ -606,4 +653,311 @@ fn einheitenbild_passt_ins_display() {
         3,
         "nicht alle Einheiten gezeichnet: {bilder:?}"
     );
+}
+
+fn leerer_chip() -> Chip {
+    Chip(Rc::new(RefCell::new(vec![0xff; 0x1000])))
+}
+
+/// Mücken: Standardprofil 1.05, Profil 1 1.10, Profil 2 1.20; Profil 2 ist aktiv
+fn drei_profile(chip: &Chip) -> Geraet {
+    let mut g = Geraet::start(chip);
+    for (profil, wert) in [(0, 1.05), (1, 1.10), (2, 1.20)] {
+        g.wechsle(profil);
+        g.warte(1500);
+        g.setze(PersistenceId::Bugs, wert, Echo::None);
+        g.warte(1500);
+    }
+    g
+}
+
+/// Der Profilwechsel kommt zu einem beliebigen Zeitpunkt, auch während die Hauptschleife noch auf
+/// das EEPROM wartet: Kein Auftrag darf verloren gehen.
+#[test]
+fn profilwechsel_waehrend_das_eeprom_schreibt() {
+    let mut verloren = vec![];
+    for abstand in (0..800).step_by(10) {
+        let chip = leerer_chip();
+        let mut g = drei_profile(&chip);
+        g.setze(PersistenceId::Bugs, 1.3, Echo::None);
+        g.setze(PersistenceId::McCready, 1.5, Echo::None);
+        g.setze(PersistenceId::PilotWeight, 88.0, Echo::None);
+        g.warte(abstand);
+        g.wechsle(1);
+        g.warte(3000);
+        let da = g.cm.glider_data.bugs();
+        g = Geraet::start(&chip);
+        let neu = (g.cm.glider_data.bugs(), g.cm.config.user_profile);
+        if da != 1.10 || neu != (1.10, 1) {
+            verloren.push((abstand, da, neu));
+        }
+    }
+    assert!(verloren.is_empty(), "{verloren:?}");
+}
+
+/// Zweimal voller Zwischenspeicher mit neuem Muster, dazwischen Zurücksetzen, am Ende der
+/// Profilwechsel: der größte Stau
+#[test]
+fn profilwechsel_beim_groessten_stau() {
+    use PersistenceId as P;
+    for abstand in (0..700).step_by(20) {
+        let chip = leerer_chip();
+        let mut g = drei_profile(&chip);
+        let voll = |g: &mut Geraet| {
+            g.setze(P::Bugs, 1.3, Echo::None);
+            persist::persist_set(&mut g.cc, &mut g.cm, Variant::I32(5), P::Glider, Echo::None);
+            for (id, w) in [
+                (P::PilotWeight, 88.0),
+                (P::CenterFrequency, 700.0),
+                (P::BatteryGood, 12.0),
+                (P::BatteryLow, 11.0),
+                (P::McCready, 1.5),
+                (P::SoundSpreading, 1.5),
+            ] {
+                g.setze(id, w, Echo::None);
+            }
+        };
+        voll(&mut g);
+        g.warte(abstand);
+        // Beides, bevor die Hauptschleife wieder zum Zug kommt
+        persist::restore_stanard_proflile(&mut g.cm, &mut g.cc);
+        voll(&mut g);
+        g.wechsle(1);
+        g.warte(3000);
+        g = Geraet::start(&chip);
+        assert_eq!(
+            (g.cm.glider_data.bugs(), g.cm.config.user_profile),
+            (1.10, 1),
+            "Abstand {abstand} ms"
+        );
+    }
+}
+
+/// Nach dem Profilwechsel meldet NMEA nur den Wert des neuen Profils, nie einen Standardwert, der
+/// zwischen Zurücksetzen und Laden kurz gilt.
+#[test]
+fn nmea_meldet_nach_profilwechsel_den_neuen_wert() {
+    let mut g = drei_profile(&leerer_chip());
+    while g.cc.nmea_next(&mut g.cm).is_some() {}
+    g.setze(PersistenceId::Bugs, 1.3, Echo::Nmea);
+    g.warte(100);
+    g.wechsle(1);
+    let mut aus = vec![];
+    for _ in 0..3000 {
+        while let Some(s) = g.cc.nmea_next(&mut g.cm) {
+            let s = String::from_utf8_lossy(s).to_string();
+            if s.contains("BUGS") {
+                aus.push(s);
+            }
+        }
+        g.warte(1);
+    }
+    assert!(!aus.is_empty(), "gar nichts gemeldet");
+    assert!(
+        aus.iter().all(|s| s.starts_with("$PLARS,L,BUGS,10*")),
+        "{aus:?}"
+    );
+}
+
+/// Ein noch wartender Wert darf das Zurücksetzen auf das Standardprofil nicht überleben
+#[test]
+fn standardprofil_direkt_nach_dem_verstellen() {
+    let chip = leerer_chip();
+    let mut g = drei_profile(&chip);
+    g.setze(PersistenceId::Bugs, 1.3, Echo::None);
+    persist::restore_stanard_proflile(&mut g.cm, &mut g.cc);
+    g.warte(3000);
+    assert_eq!(g.cm.glider_data.bugs(), 1.05);
+    g = Geraet::start(&chip);
+    assert_eq!(
+        (g.cm.glider_data.bugs(), g.cm.config.user_profile),
+        (1.05, 2)
+    );
+}
+
+fn verein(chip: &Chip) -> Geraet {
+    let mut g = drei_profile(chip);
+    g.cm.config.club_mode = true;
+    g.wechsle(2);
+    g.warte(1500);
+    let gestern = DateTime::from_vals(2026, 12, 26, 0, 0, 0);
+    let datum = gestern.date().as_array_4u8();
+    let e = PersistenceItem::from_array_4u8(PersistenceId::Date, datum);
+    g.eeprom.write_item(e).unwrap();
+    g = Geraet::start(chip);
+    g.warte(2000);
+    assert!(g.cm.config.club_mode);
+    g
+}
+
+/// Neuer Tag im Vereinsmodus, während noch ein Wert auf das Speichern wartet
+#[test]
+fn neuer_tag_im_verein_direkt_nach_dem_verstellen() {
+    let chip = leerer_chip();
+    let mut g = verein(&chip);
+    g.setze(PersistenceId::Bugs, 1.3, Echo::None);
+    g.am_boden(27);
+    g.warte(3000);
+    g = Geraet::start(&chip);
+    assert_eq!(
+        (g.cm.glider_data.bugs(), g.cm.config.user_profile),
+        (1.05, 1)
+    );
+    // Der eben verstellte Wert gehört noch zu Profil 2
+    g.wechsle(2);
+    g.warte(3000);
+    assert_eq!(g.cm.glider_data.bugs(), 1.3);
+}
+
+/// Stromausfall an beliebiger Stelle des täglichen Zurücksetzens: Nach dem Wiedereinschalten am
+/// selben Tag gilt trotzdem das Standardprofil.
+#[test]
+fn stromausfall_beim_neuen_tag_im_verein() {
+    let mut falsch = vec![];
+    for n in 0.. {
+        let chip = leerer_chip();
+        let mut g = verein(&chip);
+        STROM.set(Some(n));
+        g.am_boden(27);
+        g.warte(3000);
+        let fertig = STROM.get() != Some(0);
+        STROM.set(None);
+        g = Geraet::start(&chip);
+        g.warte(2000);
+        g.am_boden(27);
+        g.warte(3000);
+        let ist = (g.cm.glider_data.bugs(), g.cm.config.user_profile);
+        if ist != (1.05, 1) {
+            falsch.push((n, ist));
+        }
+        if fertig {
+            assert!(n > 10, "nur {n} Schreibzugriffe");
+            break;
+        }
+    }
+    assert!(
+        falsch.is_empty(),
+        "Abbruch nach n Schreibzugriffen: {falsch:?}"
+    );
+}
+
+/// Kleinster und größter Wert jedes Zahleneditors gelten sofort und nach dem Neustart, in jeder
+/// Einheit. Eine zu enge Bereichsprüfung würde die Eingabe still verwerfen.
+#[test]
+fn editorgrenzen_ueberleben_den_neustart() {
+    use corelib::editable::{Content, Params};
+    use Editable as E;
+    let felder = [
+        E::AlarmVolume,
+        E::BatteryGood,
+        E::BatteryLow,
+        E::CenterFrequency,
+        E::McCready,
+        E::SoundSpreading,
+        E::StfLowerLimit,
+        E::StfUpperLimit,
+        E::TcCircleHysteresis,
+        E::TcClimbRate,
+        E::TcSpeedToFly,
+        E::VarioUpperLimit,
+        E::VarioLowerLimit,
+        E::Volume,
+        E::EnergyArrowMult,
+        E::FlowEmpty,
+        E::FlowSlope,
+        E::Bugs,
+        E::PilotWeight,
+        E::WaterBallast,
+        E::EmptyMass,
+        E::MaxBallast,
+        E::ReferenceWeight,
+        E::PolarValueV1,
+        E::PolarValueV2,
+        E::PolarValueV3,
+        E::PolarValueSi1,
+        E::PolarValueSi2,
+        E::PolarValueSi3,
+    ];
+    let mut falsch = vec![];
+    for einheit in 0..3u8 {
+        for feld in felder {
+            for oben in [false, true] {
+                let chip = leerer_chip();
+                let mut g = Geraet::start(&chip);
+                for id in [
+                    PersistenceId::UnitVerticalSpeed,
+                    PersistenceId::UnitHorizontalSpeed,
+                ] {
+                    persist::persist_set(
+                        &mut g.cc,
+                        &mut g.cm,
+                        Variant::U8(einheit),
+                        id,
+                        Echo::None,
+                    );
+                }
+                g.warte(1500);
+                let Params::F32(p) = feld.params(&g.cm) else {
+                    panic!("{} ist kein Zahleneditor", feld.name());
+                };
+                let soll = if oben { p.max } else { p.min };
+                feld.set_content(&mut g.cm, &mut g.cc, Content::F32(Some(soll)));
+                let mut ist = vec![];
+                for neu in [false, true] {
+                    if neu {
+                        g.warte(1500);
+                        g = Geraet::start(&chip);
+                    }
+                    let Content::F32(Some(w)) = feld.content(&mut g.cm, &mut g.cc) else {
+                        panic!("{}", feld.name());
+                    };
+                    ist.push(w);
+                }
+                if ist
+                    .iter()
+                    .any(|w| (w - soll).abs() > 1e-3 * soll.abs().max(1.0))
+                {
+                    falsch.push(format!(
+                        "Einheit {einheit} {} soll {soll} ist {ist:?}",
+                        feld.name()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(falsch.is_empty(), "{falsch:#?}");
+}
+
+/// Unendlich und NaN werden weder übernommen noch gespeichert
+#[test]
+fn unsinnige_werte_werden_nicht_gespeichert() {
+    let chip = leerer_chip();
+    let mut g = Geraet::start(&chip);
+    g.setze(PersistenceId::PilotWeight, 88.0, Echo::None);
+    g.warte(1500);
+    for wert in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0e9] {
+        g.setze(PersistenceId::PilotWeight, wert, Echo::None);
+        g.warte(1500);
+        assert_eq!(g.cm.glider_data.pilot_weight.to_kg(), 88.0, "{wert}");
+        let da = g
+            .eeprom
+            .iter_over(EepromTopic::ConfigValues)
+            .find(|i| i.id == PersistenceId::PilotWeight)
+            .map(|i| i.data);
+        assert_eq!(da, Some(88.0f32.to_le_bytes()), "{wert} steht im EEPROM");
+    }
+}
+
+/// Auch extremer Luftdruck gilt sofort und nach dem Neustart
+#[test]
+fn extremes_qnh_bleibt_erhalten() {
+    for hpa in [870.0f32, 1085.0] {
+        let chip = leerer_chip();
+        let mut g = Geraet::start(&chip);
+        g.setze(PersistenceId::Qnh, hpa, Echo::None);
+        assert!((g.cm.sensor.pressure_altitude.qnh().to_hpa() - hpa).abs() < 0.1);
+        g.warte(1500);
+        g = Geraet::start(&chip);
+        assert!((g.cm.sensor.pressure_altitude.qnh().to_hpa() - hpa).abs() < 0.1);
+    }
 }

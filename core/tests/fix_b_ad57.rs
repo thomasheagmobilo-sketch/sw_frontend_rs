@@ -166,7 +166,7 @@ impl Rig {
             self.cc.tick_1ms(self.ms as u16, &mut self.cm);
             while (self.tx)().is_some() {}
             if self.ms % 10 == 0 {
-                self.cc.send_idle_event(IdleEvent::FeedTheDog);
+                ALL_TASKS_ALIVE.set();
                 run_idle(&mut self.idle).unwrap();
             }
         }

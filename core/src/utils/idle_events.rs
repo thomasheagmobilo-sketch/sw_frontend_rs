@@ -1,5 +1,25 @@
 use crate::{DateTime, PersistenceId, PersistenceItem};
+use core::sync::atomic::{AtomicBool, Ordering};
 use heapless::spsc::{Consumer, Producer, Queue};
+
+/// Alle Tasks leben: Die Hauptschleife darf den Wachhund füttern.
+///
+/// Bewusst kein `IdleEvent`. Die Meldung kommt jede Millisekunde und füllte die Warteschlange,
+/// sobald die Hauptschleife auf das EEPROM wartete (10 ms je Seite); Aufträge wie der
+/// Profilwechsel gingen dann verloren.
+pub struct AliveFlag(AtomicBool);
+
+pub static ALL_TASKS_ALIVE: AliveFlag = AliveFlag(AtomicBool::new(false));
+
+impl AliveFlag {
+    pub fn set(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+    /// Liefert die Meldung einmal; bis zur nächsten gilt wieder "unbekannt"
+    pub fn take(&self) -> bool {
+        self.0.swap(false, Ordering::Relaxed)
+    }
+}
 
 #[derive(Debug, Copy, Clone)]
 pub enum IdleEvent {
@@ -7,7 +27,6 @@ pub enum IdleEvent {
     ClearEepromItems(&'static [PersistenceId]),
     RestoreEepromItems,
     RestoreToSandardProfile,
-    FeedTheDog,
     SetGain(u8),
     DateTime(DateTime),
     ResetDevice(ResetReason),
@@ -62,7 +81,9 @@ pub enum ResetReason {
 }
 
 // This queue transports the configuration PersItems from controller to the idle loop.
-const MAX_IDLE_EVENTS: usize = 20;
+// Größter Stau: zweimal ein voller Zwischenspeicher (je 8 Werte und das Löschen der eigenen
+// Polare), Profilwechsel und die Meldungen des Sekundentakts.
+const MAX_IDLE_EVENTS: usize = 32;
 pub type QIdleEvents = Queue<IdleEvent, MAX_IDLE_EVENTS>;
 pub type PIdleEvents = Producer<'static, IdleEvent, MAX_IDLE_EVENTS>;
 pub type CIdleEvents = Consumer<'static, IdleEvent, MAX_IDLE_EVENTS>;

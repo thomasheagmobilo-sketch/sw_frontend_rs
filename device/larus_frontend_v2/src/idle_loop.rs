@@ -1,7 +1,7 @@
 use defmt::trace;
 
 use crate::{DevController, copy_update_from_sdcard, driver::*, install_and_restart, utils::{HW_VERSION, SW_VERSION, flash_erase, flash_write, upper_flash_crc, upper_flash_has_fw_image}};
-use corelib::{CIdleEvents, CoreModel, DeviceEvent, Eeprom, Event, IdleEvent, PPersistenceItems, PinState, ResetReason};
+use corelib::{CIdleEvents, CoreModel, DeviceEvent, Eeprom, Event, IdleEvent, PPersistenceItems, PinState, ResetReason, ALL_TASKS_ALIVE};
 use fugit::ExtU32;
 use stm32h7xx_hal::{
     gpio::{Output, Pin, PinState::High},
@@ -92,6 +92,13 @@ impl IdleLoop {
         }
     }
 
+    /// Füttert nur, wenn alle Tasks seit dem letzten Mal ihr Leben gemeldet haben
+    fn feed_the_dog(&mut self) {
+        if ALL_TASKS_ALIVE.take() {
+            self.watchdog.feed();
+        }
+    }
+
     pub fn idle_loop(&mut self) -> ! {
 
         let mut restore_eeprom_items = true;
@@ -111,7 +118,9 @@ impl IdleLoop {
                 restore_eeprom_items = false;
             }
 
+            self.feed_the_dog();
             while self.queue_to_idle_task.len() > 0 {
+                self.feed_the_dog();
                 let idle_event = self.queue_to_idle_task.dequeue().unwrap();
                 match idle_event {
                     IdleEvent::SetEepromItem(item) => {
@@ -131,10 +140,10 @@ impl IdleLoop {
                     IdleEvent::RestoreEepromItems => restore_eeprom_items = true,
                     IdleEvent::RestoreToSandardProfile => {
                         if let Some(eeprom) = self.eeprom.as_mut() {
-                            let _ = eeprom.restore_standard();
+                            let watchdog = &mut self.watchdog;
+                            let _ = eeprom.restore_standard(&mut || watchdog.feed());
                         }
                     }
-                    IdleEvent::FeedTheDog => self.watchdog.feed(),
                     IdleEvent::SetGain(gain) => {
                         self.amplifier.set_gain(gain);
                     }

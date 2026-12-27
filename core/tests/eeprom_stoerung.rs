@@ -13,6 +13,8 @@ struct Inhalt {
     falsch: Option<usize>,
     /// Nach so vielen Schreibzugriffen fällt der Strom aus
     strom: Option<usize>,
+    /// So viele Schreibzugriffe in Folge scheitern, danach geht es wieder
+    schreibfehler: usize,
 }
 
 #[derive(Clone)]
@@ -24,6 +26,10 @@ impl EepromTrait for Chip {
     }
     fn write_page(&mut self, a: u32, d: &[u8]) -> Result<(), CoreError> {
         let mut i = self.0.borrow_mut();
+        if i.schreibfehler > 0 {
+            i.schreibfehler -= 1;
+            return Err(CoreError::EepromOrI2c1);
+        }
         if let Some(rest) = i.strom {
             if rest == 0 {
                 return Err(CoreError::EepromOrI2c1);
@@ -131,12 +137,12 @@ fn stromausfall_beim_zuruecksetzen() {
         let chip = gefuellt();
         let alt = lade(&chip);
         let voll = gefuellt();
-        oeffne(&voll).unwrap().restore_standard().unwrap();
+        oeffne(&voll).unwrap().restore_standard(&mut || ()).unwrap();
         let neu = lade(&voll);
         assert_ne!(alt, neu);
         let mut e = oeffne(&chip).unwrap();
         chip.0.borrow_mut().strom = Some(n);
-        fertig = e.restore_standard().is_ok();
+        fertig = e.restore_standard(&mut || ()).is_ok();
         chip.0.borrow_mut().strom = None;
         for w in lade(&chip) {
             assert!(
@@ -150,4 +156,33 @@ fn stromausfall_beim_zuruecksetzen() {
         }
     }
     assert!(fertig);
+}
+
+/// Bis zu zwei Schreibfehler hintereinander verlieren nichts; dabei wird der Wachhund bedient
+#[test]
+fn schreibfehler_werden_wiederholt() {
+    for fehler in 0..corelib::EEPROM_TRIES {
+        let chip = gefuellt();
+        let mut e = oeffne(&chip).unwrap();
+        let mc = PersistenceItem::from_f32(PersistenceId::McCready, 3.3);
+        let mut gefuettert = 0;
+        chip.0.borrow_mut().schreibfehler = fehler as usize;
+        e.write_item_retry(mc, &mut || gefuettert += 1).unwrap();
+        assert_eq!(gefuettert, fehler + 1);
+        assert!(lade(&chip).contains(&(mc.id as u16, mc.data)));
+
+        chip.0.borrow_mut().schreibfehler = fehler as usize;
+        let mut e = oeffne(&chip).unwrap();
+        e.delete_items_list_retry(&[PersistenceId::McCready], &mut || ())
+            .unwrap();
+        assert!(!lade(&chip).iter().any(|w| w.0 == mc.id as u16));
+
+        let soll = gefuellt();
+        oeffne(&soll).unwrap().restore_standard(&mut || ()).unwrap();
+        let chip = gefuellt();
+        let mut e = oeffne(&chip).unwrap();
+        chip.0.borrow_mut().schreibfehler = fehler as usize;
+        e.restore_standard(&mut || ()).unwrap();
+        assert_eq!(lade(&chip), lade(&soll));
+    }
 }

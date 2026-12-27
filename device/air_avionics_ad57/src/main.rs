@@ -222,7 +222,7 @@ mod app {
 
         (cx.shared.controller, cx.shared.core_model).lock(|controller, core_model| {
             if all_alive {
-                controller.core().send_idle_event(IdleEvent::FeedTheDog);
+                ALL_TASKS_ALIVE.set();
             }
             if controller.tick_1ms(core_model) {
                 rtic::pend(interrupt::DMA2_STREAM7); // check if there is something to send

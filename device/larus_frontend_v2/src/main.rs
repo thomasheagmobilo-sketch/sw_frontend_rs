@@ -205,7 +205,7 @@ mod app {
         cx.shared.controller.lock(|controller| {
             if all_alive {
                 // feed the watchdog, if all tasks are alive
-                controller.core().send_idle_event(IdleEvent::FeedTheDog);
+                ALL_TASKS_ALIVE.set();
             }
             // do controller calculations
             cx.shared.core_model.lock(|core_model| {

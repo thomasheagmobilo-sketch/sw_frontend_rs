@@ -576,14 +576,14 @@ pub fn send_can_test_func(cc: &mut CoreController, no: u8) {
 }
 
 pub fn delete_config(cm: &mut CoreModel, cc: &mut CoreController) {
-    store_persistence_ids(cm, cc);
+    store_before_reload(cm, cc);
     cc.send_idle_event(IdleEvent::ClearEepromItems(DELETE_CONFIG_LIST));
     cc.send_idle_event(IdleEvent::RestoreEepromItems);
     cm.reset();
 }
 
 pub fn factory_reset(cm: &mut CoreModel, cc: &mut CoreController) {
-    store_persistence_ids(cm, cc);
+    store_before_reload(cm, cc);
     let item = PersistenceItem::from_i8(PersistenceId::DeleteAll, 0);
     cc.send_idle_event(IdleEvent::SetEepromItem(item));
     cc.send_idle_event(IdleEvent::RestoreEepromItems);
@@ -591,7 +591,7 @@ pub fn factory_reset(cm: &mut CoreModel, cc: &mut CoreController) {
 }
 
 pub fn user_profile(cm: &mut CoreModel, cc: &mut CoreController) {
-    store_persistence_ids(cm, cc);
+    store_before_reload(cm, cc);
     let item = PersistenceItem::from_u8(PersistenceId::UserProfile, cm.config.user_profile);
     cc.send_idle_event(IdleEvent::SetEepromItem(item));
     let item = PersistenceItem::from_bool(PersistenceId::ClubMode, cm.config.club_mode);
@@ -601,7 +601,7 @@ pub fn user_profile(cm: &mut CoreModel, cc: &mut CoreController) {
 }
 
 pub fn restore_stanard_proflile(cm: &mut CoreModel, cc: &mut CoreController) {
-    store_persistence_ids(cm, cc);
+    store_before_reload(cm, cc);
     cc.send_idle_event(IdleEvent::RestoreToSandardProfile);
     cc.send_idle_event(IdleEvent::RestoreEepromItems);
     cm.reset();
@@ -639,25 +639,54 @@ pub fn set_date_time(cm: &mut CoreModel, cc: &mut CoreController, date_time: Dat
         // bei starkem Gegenwind ist die Fahrt über Grund auch im Flug klein
         && cm.sensor.airspeed.tas() < CLUB_RESET_MAX_SPEED_KMH.km_h()
     {
-        store_persistence_ids(cm, cc);
+        store_before_reload(cm, cc);
         cc.club_reset_pending = false;
         cc.club_reset_done = true;
-        let data = new_date.as_array_4u8();
-        let item = PersistenceItem::from_array_4u8(PersistenceId::Date, data);
-        cc.send_idle_event(IdleEvent::SetEepromItem(item));
         let item = PersistenceItem::from_u8(PersistenceId::UserProfile, 1);
         cc.send_idle_event(IdleEvent::SetEepromItem(item));
         cc.send_idle_event(IdleEvent::RestoreToSandardProfile);
+        // Das Datum zuletzt: Fällt vorher der Strom aus, wird nach dem Einschalten neu begonnen
+        let data = new_date.as_array_4u8();
+        let item = PersistenceItem::from_array_4u8(PersistenceId::Date, data);
+        cc.send_idle_event(IdleEvent::SetEepromItem(item));
         cc.send_idle_event(IdleEvent::RestoreEepromItems);
         cm.reset();
     }
 }
 
+/// Vor Profilwechsel und Zurücksetzen: Noch wartende Werte gehören zum alten Profil und würden
+/// sonst erst danach, also ins neue Profil, geschrieben.
+///
+/// Die NMEA-Meldungen warten dagegen, bis die neuen Werte geladen sind. Sie lesen den Wert erst
+/// beim Senden und würden sonst den Standardwert melden, der bis dahin gilt.
+fn store_before_reload(cm: &mut CoreModel, cc: &mut CoreController) {
+    store_eeprom_and_remote(cm, cc);
+    if !cc.nmea_vals.is_empty() {
+        cc.scheduler.after(
+            crate::Timer::PersistSetting,
+            (2 * PERSISTENCE_TIMEOUT).millis(),
+        );
+    }
+}
+
 // This function is called by Timer::PersistSetting after a short period to avoid
 // flooting EEPROM and NMEA Interface with to much data
-// Vor Profilwechsel und Zurücksetzen wird sie sofort aufgerufen: Noch wartende Werte gehören zum
-// alten Profil und würden sonst erst danach, also ins neue Profil, geschrieben.
 pub fn store_persistence_ids(cm: &mut CoreModel, cc: &mut CoreController) {
+    store_eeprom_and_remote(cm, cc);
+
+    let mut ids = Vec::<PersistenceId, MAX_PERS_IDS>::new();
+    // We must first copy the ids into a Vec, because we can't borrow cc twice
+    for id in cc.nmea_vals.iter() {
+        let _ = ids.push(*id);
+    }
+    cc.nmea_vals.clear();
+    while let Some(id) = ids.pop() {
+        // Send data via NMEA
+        cc.nmea_send_config_data(id);
+    }
+}
+
+fn store_eeprom_and_remote(cm: &mut CoreModel, cc: &mut CoreController) {
     let mut items = Vec::<PersistenceItem, MAX_PERS_IDS>::new();
 
     // We must first copy the ids into a Vec, because we can't borrow cc twice
@@ -675,17 +704,6 @@ pub fn store_persistence_ids(cm: &mut CoreModel, cc: &mut CoreController) {
     while let Some(item) = items.pop() {
         // Store data in EEPROM
         cc.send_idle_event(IdleEvent::SetEepromItem(item));
-    }
-
-    let mut ids = Vec::<PersistenceId, MAX_PERS_IDS>::new();
-    // We must first copy the ids into a Vec, because we can't borrow cc twice
-    for id in cc.nmea_vals.iter() {
-        let _ = ids.push(*id);
-    }
-    cc.nmea_vals.clear();
-    while let Some(id) = ids.pop() {
-        // Send data via NMEA
-        cc.nmea_send_config_data(id);
     }
 
     // send remote value if necessary

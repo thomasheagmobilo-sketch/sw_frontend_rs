@@ -399,7 +399,7 @@ impl Frontend {
                             }
                         }
                         IdleEvent::RestoreToSandardProfile => {
-                            let _ = eeprom.restore_standard();
+                            let _ = eeprom.restore_standard(&mut || ());
                         }
 
                         IdleEvent::ResetDevice(reason) => {

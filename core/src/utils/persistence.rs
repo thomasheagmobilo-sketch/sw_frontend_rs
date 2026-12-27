@@ -421,7 +421,9 @@ where
         Ok(())
     }
 
-    pub fn restore_standard(&mut self) -> Result<(), CoreError> {
+    /// `keep_alive` wird vor jeder Seite aufgerufen (Wachhund): Mit Wiederholungen kann das Kopieren
+    /// länger dauern als dessen Frist.
+    pub fn restore_standard(&mut self, keep_alive: &mut dyn FnMut()) -> Result<(), CoreError> {
         if self.user_profile < 1 || self.user_profile > 3 {
             return Err(CoreError::OutOfRange);
         }
@@ -436,19 +438,26 @@ where
         let src = eeprom::ADR_DATA_STORAGE;
         let dst = eeprom::ADR_DATA_STORAGE + (self.user_profile as u32 * MAX_USER_VALUES) * 4;
         let len = MAX_USER_VALUES * 4;
-        self.copy(src, dst, len)?;
+        self.copy(src, dst, len, keep_alive)?;
 
         // copy DAT
-        self.copy(eeprom::ADR_DAT, dat, MAX_USER_VALUES / 8)
+        self.copy(eeprom::ADR_DAT, dat, MAX_USER_VALUES / 8, keep_alive)
     }
 
-    fn copy(&mut self, src: u32, dst: u32, len: u32) -> Result<(), CoreError> {
+    fn copy(
+        &mut self,
+        src: u32,
+        dst: u32,
+        len: u32,
+        keep_alive: &mut dyn FnMut(),
+    ) -> Result<(), CoreError> {
         let mut data = [0_u8; PAGE_SIZE as usize];
 
         let mut chunk_size = PAGE_SIZE - dst % PAGE_SIZE;
         let mut idx = 0;
 
         while idx < len {
+            keep_alive();
             if chunk_size > len - idx {
                 chunk_size = len - idx
             }

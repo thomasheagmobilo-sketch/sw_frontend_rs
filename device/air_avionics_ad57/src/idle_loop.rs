@@ -6,7 +6,7 @@ use crate::{
     driver::{delay_ms, QEvents, Storage},
     install_and_restart, update_available, ResetWatch,
 };
-use corelib::{CIdleEvents, DeviceEvent, Eeprom, Event, IdleEvent, PPersistenceItems};
+use corelib::{CIdleEvents, DeviceEvent, Eeprom, Event, IdleEvent, PPersistenceItems, ALL_TASKS_ALIVE};
 
 pub struct IdleLoop {
     eeprom: Option<Eeprom<Storage>>,
@@ -44,6 +44,13 @@ impl IdleLoop {
         }
     }
 
+    /// Füttert nur, wenn alle Tasks seit dem letzten Mal ihr Leben gemeldet haben
+    fn feed_the_dog(&mut self) {
+        if ALL_TASKS_ALIVE.take() {
+            self.watchdog.feed();
+        }
+    }
+
     pub fn idle_loop(&mut self) -> ! {
 
         let mut restore_eeprom_items = true;
@@ -63,7 +70,9 @@ impl IdleLoop {
                 restore_eeprom_items = false;
             }
 
+            self.feed_the_dog();
             while self.queue_to_idle_task.len() > 0 {
+                self.feed_the_dog();
                 let idle_event = self.queue_to_idle_task.dequeue().unwrap();
                 match idle_event {
                     IdleEvent::SetEepromItem(item) => {
@@ -83,10 +92,10 @@ impl IdleLoop {
                     IdleEvent::RestoreEepromItems => restore_eeprom_items = true,
                     IdleEvent::RestoreToSandardProfile => {
                         if let Some(eeprom) = self.eeprom.as_mut() {
-                            let _ = eeprom.restore_standard();
+                            let watchdog = &mut self.watchdog;
+                            let _ = eeprom.restore_standard(&mut || watchdog.feed());
                         }
                     }
-                    IdleEvent::FeedTheDog => self.watchdog.feed(),
                     IdleEvent::SetGain(_) => (), // vario sound on this device not suported
                     IdleEvent::FwUpdateAccepted => {
                         let event = Event::DeviceItem(DeviceEvent::Installing);
