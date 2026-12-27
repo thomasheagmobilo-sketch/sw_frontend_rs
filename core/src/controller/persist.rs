@@ -706,6 +706,8 @@ fn reload(cm: &mut CoreModel, cc: &mut CoreController) {
     cm.reset();
     // Ein Profil ohne eigene Filterzeiten bekommt die Standardwerte
     reset_filter_times(cm, cc);
+    // Ohne EEPROM kommt kein Wert, der die Polare neu rechnen ließe
+    cc.polar.recalc_glider(&cm.glider_data);
     cc.scheduler
         .after(crate::Timer::PersistSetting, PERSISTENCE_TIMEOUT.millis());
 }
@@ -759,6 +761,12 @@ pub fn set_external_ballast(
     );
 }
 
+fn apply_late_ballast(cc: &mut CoreController, cm: &mut CoreModel) {
+    if let Some((ballast, echo)) = cc.late_ballast.take() {
+        set_external_ballast(cc, cm, ballast, echo);
+    }
+}
+
 /// Die Hauptschleife hat alle Einstellungen des Auftrags `number` geschickt
 pub(super) fn settings_loaded(cc: &mut CoreController, cm: &mut CoreModel, number: u8) {
     if number != cc.reload_number {
@@ -775,6 +783,8 @@ pub(super) fn settings_loaded(cc: &mut CoreController, cm: &mut CoreModel, numbe
     for item in items {
         let _ = restore_item(cc, cm, item);
     }
+    // Sofort, bevor der Sekundentakt den geladenen Ballast erneut meldet
+    apply_late_ballast(cc, cm);
 }
 
 // This function is called by Timer::PersistSetting after a short period to avoid
@@ -790,9 +800,7 @@ pub fn store_persistence_ids(cm: &mut CoreModel, cc: &mut CoreController) {
             .after(crate::Timer::PersistSetting, PERSISTENCE_TIMEOUT.millis());
         return;
     }
-    if let Some((ballast, echo)) = cc.late_ballast.take() {
-        set_external_ballast(cc, cm, ballast, echo);
-    }
+    apply_late_ballast(cc, cm); // falls die Endmarke ausblieb
     store_eeprom(cc);
 
     let mut ids = Vec::<PersistenceId, MAX_PERS_IDS>::new();

@@ -1,5 +1,5 @@
 use crate::{
-    controller::persist::{limit_restored_ballast, persist_set, set_vario_mode},
+    controller::persist::{is_loading, limit_restored_ballast, persist_set, set_vario_mode},
     flight_physics::{
         best_climb::{advise, settle, CirclePolar, FlightState},
         Polar,
@@ -49,7 +49,8 @@ pub fn recalc_polar(cm: &mut CoreModel, cc: &mut CoreController) {
 
     // Der Sensor braucht die Polare, um aus dem Vario das Steigen der Luftmasse zu rechnen.
     // Alle 5 s, damit ein neu gestarteter Sensor sie bald wieder hat.
-    if (cm.control.alive_ticks / 10).is_multiple_of(BEST_CLIMB_POLAR_PERIOD_S) {
+    // Nicht während des Ladens: Muster und Gewicht passen dann nicht zusammen.
+    if (cm.control.alive_ticks / 10).is_multiple_of(BEST_CLIMB_POLAR_PERIOD_S) && !is_loading(cc) {
         if let Some(frame) = best_climb_polar_frame(cc.polar.circle_polar()) {
             let _ = cc.p_tx_frames.enqueue(frame); // ignore when queue is full
         }
@@ -63,7 +64,9 @@ fn speed_to_fly(cm: &mut CoreModel, cc: &mut CoreController) {
     cm.control.speed_to_fly_limit = stf.ias() * cm.control.vario_mode_switch_ratio;
 
     // In auto mode switch between Vario and SpeedToFly
-    if cm.sensor.airspeed.ias() > cm.control.speed_to_fly_limit
+    if is_loading(cc) {
+        // Wer den Modus bestimmt, ist noch nicht bekannt
+    } else if cm.sensor.airspeed.ias() > cm.control.speed_to_fly_limit
         && cm.control.fly_mode == FlyMode::StraightFlight
     {
         set_vario_mode(cm, cc, VarioMode::SpeedToFly, VarioModeControl::Auto);
@@ -232,7 +235,8 @@ fn process_hardware_pins(cm: &mut CoreModel, cc: &mut CoreController) {
     }
     // check water ballast system
     cc.drain_control.tick_1s(cm);
-    if cc.drain_control.is_flowing() {
+    // Während des Ladens steht hier nicht der Ballast des Piloten
+    if cc.drain_control.is_flowing() && !is_loading(cc) {
         persist_set(
             cc,
             cm,
@@ -257,7 +261,7 @@ fn process_hardware_pins(cm: &mut CoreModel, cc: &mut CoreController) {
 fn sync_config_items(cm: &mut CoreModel, cc: &mut CoreController) {
     // Only if frontend is can bus master
     // and not while the values are being reloaded
-    if cm.control.is_can_master && !super::persist::is_loading(cc) {
+    if cm.control.is_can_master && !is_loading(cc) {
         // every 3 seconds please
         if (cm.control.alive_ticks / 10).is_multiple_of(3) {
             let bugs = Variant::F32(cm.glider_data.bugs());

@@ -80,12 +80,17 @@ impl CoreModel {
     }
 
     pub fn reset(&mut self) {
+        // Der Verstärker behält seine Einstellung, bis ihm eine andere gemeldet wird
+        let gain = self.calculated.sound_params.gain;
         self.calculated = Calculated::default();
+        self.calculated.sound_params.gain = gain;
         self.config = Config::default(&self.device_const.dark_theme, self.config.uuid);
-        // Hauptrolle am Bus und Schalterstellungen werden nur bei Änderungen gemeldet
+        // Hauptrolle am Bus, Schalterstellungen und der von außen befohlene Modus werden nur bei
+        // Änderungen gemeldet
         self.control = Control {
             is_can_master: self.control.is_can_master,
             hw_pins: self.control.hw_pins,
+            vario_mode: self.control.vario_mode,
             ..Control::default()
         };
         self.device = Device::default();

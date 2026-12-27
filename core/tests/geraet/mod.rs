@@ -1625,3 +1625,4 @@ fn ballast_ueber_can_waehrend_des_ladens() {
 
 /// Weitere Proben rund um das Neuladen der Einstellungen
 mod neuladen;
+mod regler_modell;
