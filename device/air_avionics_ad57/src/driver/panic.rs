@@ -1,9 +1,9 @@
-use super::file_sys::FILE_SYS;
+use super::file_sys::{FileSys, FILE_SYS};
 use crate::SW_VERSION;
 use core::{mem::MaybeUninit, panic::PanicInfo, ptr::addr_of_mut};
 use corelib::{tformat, CoreError, DateTime};
 use defmt_rtt as _;
-use embedded_sdmmc::{Mode, VolumeIdx};
+use embedded_sdmmc::{Mode, Volume, VolumeIdx};
 
 #[repr(C)]
 #[derive(Debug)]
@@ -67,53 +67,46 @@ impl ResetWatch {
 
 fn write_panic_msg(msg: &[u8]) -> Result<(), CoreError> {
     FILE_SYS.lock_during_use(|opt_fs| {
-        if let Some(fs) = opt_fs {
-            let volume = fs
-                .vol_mgr()
-                .open_volume(VolumeIdx(0))
-                .map_err(|_| CoreError::SdCard)?;
-            let root_dir = fs
-                .vol_mgr()
-                .open_root_dir(volume)
-                .map_err(|_| CoreError::SdCard)?;
-            let file = fs
-                .vol_mgr()
-                .open_file_in_dir(root_dir, "PANIC.LOG", Mode::ReadWriteCreateOrAppend)
-                .map_err(|_| CoreError::SdCard)?;
+        let Some(fs) = opt_fs else {
+            return Err(CoreError::SdCard);
+        };
+        // Datei, Ordner und Datenträger auch nach einem Fehler schließen. Sonst bleibt der
+        // Datenträger belegt, und die Suche nach einem Update auf der Karte schlägt fehl.
+        let volume = fs
+            .vol_mgr()
+            .open_volume(VolumeIdx(0))
+            .map_err(|_| CoreError::SdCard)?;
+        let result = append_to_log(fs, volume, msg);
+        let closed = fs.vol_mgr().close_volume(volume);
+        result.and(closed.map_err(|_| CoreError::SdCard))
+    })
+}
 
+fn append_to_log(fs: &mut FileSys, volume: Volume, msg: &[u8]) -> Result<(), CoreError> {
+    let root_dir = fs
+        .vol_mgr()
+        .open_root_dir(volume)
+        .map_err(|_| CoreError::SdCard)?;
+    let file = fs
+        .vol_mgr()
+        .open_file_in_dir(root_dir, "PANIC.LOG", Mode::ReadWriteCreateOrAppend);
+    let result = match file {
+        Ok(file) => {
             let dt = if let Some(rw) = ResetWatch::init() {
                 rw.date_time().to_bytes()
             } else {
                 DateTime::new().to_bytes()
             };
-
-            fs.vol_mgr()
-                .write(file, &dt)
-                .map_err(|_| CoreError::SdCard)?;
-            fs.vol_mgr()
-                .write(file, b" ")
-                .map_err(|_| CoreError::SdCard)?;
-            fs.vol_mgr()
-                .write(file, msg)
-                .map_err(|_| CoreError::SdCard)?;
-            fs.vol_mgr()
-                .write(file, b"\n")
-                .map_err(|_| CoreError::SdCard)?;
-
-            fs.vol_mgr()
-                .close_file(file)
-                .map_err(|_| CoreError::SdCard)?;
-            fs.vol_mgr()
-                .close_dir(root_dir)
-                .map_err(|_| CoreError::SdCard)?;
-            fs.vol_mgr()
-                .close_volume(volume)
-                .map_err(|_| CoreError::SdCard)?;
-            Ok(())
-        } else {
-            Err(CoreError::SdCard)
+            let written = [&dt[..], b" ", msg, b"\n"]
+                .iter()
+                .try_for_each(|part| fs.vol_mgr().write(file, part).map(|_| ()));
+            let closed = fs.vol_mgr().close_file(file);
+            written.and(closed).map_err(|_| CoreError::SdCard)
         }
-    })
+        Err(_) => Err(CoreError::SdCard),
+    };
+    let closed = fs.vol_mgr().close_dir(root_dir);
+    result.and(closed.map_err(|_| CoreError::SdCard))
 }
 
 /// Kürzt einen langen Quellpfad von vorn, damit Datei und Zeile in die Meldung passen.
